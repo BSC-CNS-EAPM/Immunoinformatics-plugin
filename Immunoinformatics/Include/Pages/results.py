@@ -111,7 +111,7 @@ def return_data():
         from Server.FileExplorer import UserFileExplorer  # type: ignore
 
         # Get current user path
-        full_csv: str = UserFileExplorer(csv, current_user).getAbsolutePath()
+        full_csv = str(UserFileExplorer(csv, current_user).getAbsolutePath())
     else:
         full_csv = csv
 
