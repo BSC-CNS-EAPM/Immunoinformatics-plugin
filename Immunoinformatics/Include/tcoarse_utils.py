@@ -37,6 +37,7 @@ from Configs.tcoarseConfig import (  # type: ignore
     tcoarse_conda_env_variable,
     tcoarse_dir_variable,
     tcoarse_esmc_model_variable,
+    tcoarse_esmc_weights_variable,
     tcoarse_model_variable,
     tcoarse_modules_variable,
     tcoarse_potential_dir_variable,
@@ -180,6 +181,13 @@ def bi_model(block: PluginBlock) -> str:
 def seq_model(block: PluginBlock) -> str:
     """Path to the ESMC model."""
     return _resolve(block, tcoarse_esmc_model_variable, "pretrained_models", "tcoarse_seq.json")
+
+
+def esmc_weights(block: PluginBlock) -> typing.Optional[str]:
+    """
+    The configured ESMC weights folder, or None to leave TCoaRse's own path.
+    """
+    return _config(block, tcoarse_esmc_weights_variable) or None
 
 
 def quality_model(block: PluginBlock) -> str:

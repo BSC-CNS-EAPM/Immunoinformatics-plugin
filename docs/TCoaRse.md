@@ -94,6 +94,7 @@ installation folder and is there for non-standard layouts.
 | Bimodal model | no | `<root>/pretrained_models/tcoarse_bi.json` |
 | ESMC model | no | `<root>/pretrained_models/tcoarse_seq.json` |
 | Quality classifier | no | `<root>/pretrained_models/rf_quality.pkl` |
+| ESMC weights folder | no | the path TCoaRse hardcodes (`/gpfs/projects/bsc72/weights/ESMC-6B`) |
 | Statistical potentials folder | no | `<root>/pretrained_models/potentials/pot_7` |
 | AF3 training CSV | no | `<root>/data/metadata_af3_training_tcrpmhc.csv` |
 | AF3 training PDBs folder | no | `<root>/data/pdbs` |

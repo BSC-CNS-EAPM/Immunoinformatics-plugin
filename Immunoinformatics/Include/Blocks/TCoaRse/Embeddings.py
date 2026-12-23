@@ -9,15 +9,17 @@ variable and an 'acc_*' partition.
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES, gpusVariable  # type: ignore
-from tcoarse_steps import embeddings_command  # type: ignore
+from tcoarse_steps import embeddings_command, write_esmc_config  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
     output_prefix,
     ensure_produced,
+    esmc_weights,
     finish,
     launch,
     required_input,
+    tcoarse_root,
     stage,
     variable_or,
 )
@@ -93,6 +95,12 @@ def initial_embeddings(block: SlurmBlock):
     device = str(variable_or(block, device_variable, "cuda"))
     embeddings = f"{prefix}_embeddings.h5"
 
+    # TCoaRse hardcodes the ESMC weights; override them when configured
+    weights = esmc_weights(block)
+    config_dir = (
+        write_esmc_config(tcoarse_root(block), weights) if weights else None
+    )
+
     command = embeddings_command(
         block,
         metadata_csv,
@@ -101,6 +109,7 @@ def initial_embeddings(block: SlurmBlock):
         bool(variable_or(block, normalized_variable, True)),
         bool(variable_or(block, no_compile_variable, True)),
         variable_or(block, batch_size_variable, None),
+        config_dir,
     )
 
     block.extraData["embeddings_h5"] = embeddings
@@ -113,7 +122,9 @@ def initial_embeddings(block: SlurmBlock):
             "Set the 'GPUs' variable and an 'acc_*' partition."
         )
 
-    launch(block, command, upload=[metadata_csv])
+    uploads = [metadata_csv] + ([config_dir] if config_dir else [])
+
+    launch(block, command, upload=uploads)
 
 
 def final_embeddings(block: SlurmBlock):

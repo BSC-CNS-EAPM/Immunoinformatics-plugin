@@ -458,11 +458,57 @@ def test_embeddings_on_gpu():
     assert "-d cuda" in command
     assert "-norm" in command
     assert "--no-compile" in command
+    # Nothing is overridden unless the weights are configured
+    assert "PYTHONPATH" not in command
 
     touch(f"{BASENAME}_embeddings.h5")
     module.final_embeddings(block)
 
     assert block.outputs["embeddings_h5"].endswith(f"{BASENAME}_embeddings.h5")
+
+
+
+def test_embeddings_override_the_hardcoded_esmc_weights():
+    """
+    src/config.py of ae599e4 hardcodes
+
+        ESMC_DIR = "/gpfs/projects/bsc72/weights/ESMC-6B"
+
+    and emb_generator.py falls back to downloading biohub/ESMC-6B from the
+    Hugging Face hub whenever that folder is not there. A compute node has no
+    internet, so the step fails after its wait in the queue, and anyone whose
+    weights live elsewhere cannot say so.
+
+    Configuring the weights writes a config.py that re-exports the real one
+    with ESMC_DIR replaced, and puts it ahead of <root>/src on PYTHONPATH --
+    which works because the scripts append that folder to sys.path rather than
+    inserting it.
+    """
+    module = block_module("Embeddings")
+    config = base_config()
+    config["tcoarse_esmc_weights"] = "/gpfs/projects/bsc40/weights/ESMC-6B"
+
+    block = FakeBlock(
+        inputs={"metadata_csv": touch(f"{BASENAME}_metadata.csv")},
+        variables={"device": "cuda", "gpus": 1, "partition": "acc_bscls"},
+        config=config,
+    )
+
+    module.initial_embeddings(block)
+    command = block.command
+
+    # The shim goes in a folder of its own: it has to be called config.py to
+    # be imported as `config`, and the run folder is the user's flow folder.
+    assert command.startswith("PYTHONPATH=tcoarse_config:$PYTHONPATH ")
+    assert "emb_generator.py" in command
+    assert "tcoarse_config" in block.uploads
+
+    with open("tcoarse_config/config.py", encoding="utf-8") as file:
+        shim = file.read()
+
+    assert 'ESMC_DIR = "/gpfs/projects/bsc40/weights/ESMC-6B"' in shim
+    # The real config is re-exported, so every other name still resolves
+    assert f"{TCOARSE_ROOT}/src/config.py" in shim
 
 
 def test_embeddings_on_cpu():

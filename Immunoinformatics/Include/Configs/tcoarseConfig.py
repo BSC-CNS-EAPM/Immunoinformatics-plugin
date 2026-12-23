@@ -114,6 +114,19 @@ tcoarse_esmc_model_variable = PluginVariable(
     placeholder="Optional",
 )
 
+tcoarse_esmc_weights_variable = PluginVariable(
+    id="tcoarse_esmc_weights",
+    name="ESMC weights folder",
+    description=(
+        "Folder holding the ESMC-6B weights. TCoaRse hardcodes a bsc72 path "
+        "and otherwise downloads the model from the Hugging Face hub, which a "
+        "compute node without internet cannot do. Leave it empty to use the "
+        "path TCoaRse was installed with."
+    ),
+    type=VariableTypes.FOLDER,
+    placeholder="Optional",
+)
+
 tcoarse_quality_model_variable = PluginVariable(
     id="tcoarse_quality_model",
     name="Quality classifier",
@@ -220,6 +233,7 @@ tcoarseConfig = PluginConfig(
         tcoarse_model_variable,
         tcoarse_bimodal_model_variable,
         tcoarse_esmc_model_variable,
+        tcoarse_esmc_weights_variable,
         tcoarse_quality_model_variable,
         tcoarse_potential_dir_variable,
         tcoarse_af3_training_variable,
