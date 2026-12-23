@@ -1,7 +1,7 @@
 """
 Assign a quality tier to every model with the pretrained random forest.
 
-Port of the `quality_tier` process of tcoarse_prediction.nf.
+Port of the `QUALITY_TIERS` process of inference.nf.
 """
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes

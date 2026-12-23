@@ -47,7 +47,7 @@ def create_plugin():
     # immunoPlugin.addBlock(tapBlock)
 
     # ========== TCoaRse Blocks ========== #
-    # Horus port of the tcoarse_prediction.nf Nextflow pipeline
+    # Horus port of TCoaRse's inference.nf Nextflow pipeline
     from Blocks.TCoaRse.TCoaRsePipeline import tcoarsePipelineBlock  # type: ignore
 
     immunoPlugin.addBlock(tcoarsePipelineBlock)

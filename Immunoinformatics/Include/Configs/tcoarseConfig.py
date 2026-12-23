@@ -1,8 +1,8 @@
 """
 Configuration for the TCoaRse blocks.
 
-The TCoaRse blocks are a Horus port of the `tcoarse_prediction.nf` Nextflow
-pipeline (https://github.com/BSC-CNS-EAPM/TCoaRse-nf). Every path that the
+The TCoaRse blocks are a Horus port of TCoaRse's `inference.nf` Nextflow
+pipeline (https://github.com/Alexasparis/TCoaRse). Every path that the
 pipeline resolved through `${projectDir}` is configured here.
 
 Only the "TCoaRse installation folder" is mandatory: the rest of the paths are
@@ -15,7 +15,7 @@ tcoarse_dir_variable = PluginVariable(
     id="tcoarse_dir",
     name="TCoaRse installation folder",
     description=(
-        "Path to the TCoaRse-nf checkout. All the other paths default to this "
+        "Path to the TCoaRse checkout. All the other paths default to this "
         "folder (scripts/, src/, pretrained_models/, data/, pydock/)."
     ),
     type=VariableTypes.FOLDER,

@@ -917,7 +917,7 @@ def final_tcoarse_pipeline(block: SlurmBlock):
 
 tcoarsePipelineBlock = SlurmBlock(
     id="tcoarse_pipeline",
-    name="TCoaRse Pipeline",
+    name="TCoaRse",
     description=(
         "Run the whole TCoaRse pipeline on a folder of predicted structures, "
         "from the models to the results folder. Which steps run follows the "

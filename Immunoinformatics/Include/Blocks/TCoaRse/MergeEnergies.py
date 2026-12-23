@@ -2,7 +2,7 @@
 Merge the TCoaRse energies, the pyDock energies and the metadata into the
 feature table used by the predictors.
 
-Port of the `merge_energies` process of tcoarse_prediction.nf.
+Port of the `MERGE_ENERGIES` process of inference.nf.
 """
 
 

@@ -1,7 +1,7 @@
 """
 Contact maps of the TCR-pMHC models.
 
-Port of the `contact_maps` process of tcoarse_prediction.nf.
+Port of the `CONTACT_MAPS` process of inference.nf.
 """
 
 

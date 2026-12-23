@@ -1,7 +1,7 @@
 """
 Sequence and structure similarity of the new models against the training set.
 
-Port of the `similarities_af3` process of tcoarse_prediction.nf.
+Port of the `AF3_SIMILARITY` process of inference.nf.
 """
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes

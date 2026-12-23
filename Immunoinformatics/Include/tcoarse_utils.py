@@ -2,7 +2,7 @@
 Shared helpers for the TCoaRse blocks.
 
 The TCoaRse pipeline is a set of standalone python scripts (the same ones the
-`tcoarse_prediction.nf` Nextflow pipeline calls). Instead of vendoring their
+`inference.nf` Nextflow pipeline calls). Instead of vendoring their
 very heavy dependencies (torch, transformers, DockQ, tcrdist, anarci...) into
 the plugin, every block builds a command line and submits it as a BSC job
 through the shared launcher of slurm_utils.py (the EAPM one), so the same block

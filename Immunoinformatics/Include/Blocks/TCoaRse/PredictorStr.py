@@ -1,7 +1,7 @@
 """
 Structure/energy based TCoaRse predictor.
 
-Port of the `predictor_tcoarse` process of tcoarse_prediction.nf.
+Port of the `PREDICT_STR` process of inference.nf.
 """
 
 
@@ -107,7 +107,7 @@ def final_predictor_str(block: SlurmBlock):
 
 predictorStrBlock = SlurmBlock(
     id="tcoarse_predictor_tcoarse",
-    name="TCoaRse Predictor",
+    name="Structure Predictor",
     description=(
         "Predict TCR-pMHC binding from the coarse-grained and pyDock energies "
         "of the AlphaFold3 models."

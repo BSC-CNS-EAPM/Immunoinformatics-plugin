@@ -2,7 +2,7 @@
 The shell command of every TCoaRse step, in one place.
 
 Each step of the pipeline exists twice: as a block of its own, wired by hand in
-a flow, and as one step of the "TCoaRse Pipeline" block, which concatenates all
+a flow, and as one step of the "TCoaRse" block, which concatenates all
 of them into a single job. Both build the same command, so it is defined here
 once and called from both.
 

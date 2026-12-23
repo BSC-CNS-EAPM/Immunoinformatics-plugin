@@ -2,7 +2,7 @@
 TCoaRse coarse-grained energies from the contact maps and the statistical
 potentials.
 
-Port of the `energetic_scorer` process of tcoarse_prediction.nf.
+Port of the `TCOARSE_ENERGIES` process of inference.nf.
 """
 
 

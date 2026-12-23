@@ -1,7 +1,7 @@
 """
 Quality metrics of the AlphaFold3 models (pDockQ, pDockQ2, ipSAE, PAE...).
 
-Port of the `process_folder` process of tcoarse_prediction.nf.
+Port of the `CONFIDENCE` process of inference.nf.
 """
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes

@@ -1,7 +1,7 @@
 """
 pyDock binding energies of the TCR-pMHC models.
 
-Port of the `pydock` process of tcoarse_prediction.nf. The Nextflow version
+Port of the `PYDOCK` process of inference.nf. The Nextflow version
 copied `pydock/config.yaml` and patched it with `sed` (against placeholders
 that the shipped config no longer has) and only ever processed the first chunk.
 Here the config is generated from scratch and every chunk is processed.

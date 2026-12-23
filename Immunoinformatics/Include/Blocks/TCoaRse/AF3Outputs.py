@@ -1,7 +1,7 @@
 """
 Entry point of the TCoaRse pipeline: the folder with the AlphaFold3 predictions.
 
-Equivalent to the `params.af3_outputs` parameter of tcoarse_prediction.nf.
+Equivalent to the `params.af3_dir` parameter of inference.nf.
 """
 
 import os

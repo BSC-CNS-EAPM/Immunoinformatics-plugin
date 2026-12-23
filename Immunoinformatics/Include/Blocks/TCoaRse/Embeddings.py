@@ -1,7 +1,7 @@
 """
 ESMC embeddings of the TCR-pMHC sequences.
 
-Port of the `generate_embeddings` process of tcoarse_prediction.nf. This is the
+Port of the `EMBEDDINGS` process of inference.nf. This is the
 only GPU step of the pipeline: request the GPUs with the shared "GPUs" Slurm
 variable and an 'acc_*' partition.
 """

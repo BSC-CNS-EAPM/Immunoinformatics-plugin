@@ -1,7 +1,7 @@
 """
 Sequence-only (ESMC) predictor of TCR-pMHC binding.
 
-Port of the `predictor_esmc` process of tcoarse_prediction.nf.
+Port of the `PREDICT_SEQ` process of inference.nf.
 """
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
@@ -117,7 +117,7 @@ def final_predictor_seq(block: SlurmBlock):
 
 predictorSeqBlock = SlurmBlock(
     id="tcoarse_predictor_esmc",
-    name="ESMC Predictor",
+    name="Sequence Predictor",
     description=(
         "Predict TCR-pMHC binding from the ESMC embeddings alone (no "
         "structural or energetic features)."

@@ -1,7 +1,7 @@
 """
 Generate the TCoaRse flow preset (Immunoinformatics/Flows/TCoaRse.flow).
 
-The preset wires the 15 TCoaRse blocks the same way tcoarse_prediction.nf wires
+The preset wires the 16 TCoaRse blocks the same way inference.nf wires
 its processes. It is generated from the block definitions themselves so that it
 never drifts from the ids declared in Include/Blocks/TCoaRse.
 

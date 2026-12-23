@@ -1,7 +1,7 @@
 """
 Bimodal predictor: energies + ESMC embeddings.
 
-Port of the `predictor_bimodal` process of tcoarse_prediction.nf.
+Port of the `PREDICT_BI` process of inference.nf.
 """
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
