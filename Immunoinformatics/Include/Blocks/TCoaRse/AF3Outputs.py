@@ -22,10 +22,15 @@ af3_folder_variable = PluginVariable(
     id="af3_outputs",
     name="AF3 outputs folder",
     description=(
-        "Folder containing one subfolder per TCR-pMHC complex, as produced by "
-        "AlphaFold3 (each with its *_model.cif, *_confidences.json and seed-* "
-        "subfolders). It is never uploaded: the path must be valid on the "
-        "machine that runs the jobs (the cluster when a remote is selected)."
+        "Folder with the predicted structures. Three layouts are accepted "
+        "and detected automatically, and may even be mixed: a local "
+        "AlphaFold3 run (one subfolder per complex, with seed-*_sample-* "
+        "folders inside), an AlphaFold Server download (*_model_N.cif next "
+        "to its *_job_request.json), or a plain folder of PDB files named "
+        "<tcr_id>_<model_number>.pdb, where the model number is the integer "
+        "after the last underscore. It is never uploaded: the path must be "
+        "valid on the machine that runs the jobs (the cluster when a remote "
+        "is selected)."
     ),
     type=VariableTypes.FOLDER,
     showInCanvas=True,
@@ -77,8 +82,9 @@ af3OutputsBlock = PluginBlock(
     id="tcoarse_af3_outputs",
     name="AF3 Outputs",
     description=(
-        "Folder with the AlphaFold3 TCR-pMHC predictions. Starting point of the "
-        "TCoaRse pipeline; the name of the folder is used to name every result."
+        "Folder with the predicted TCR-pMHC structures, from a local "
+        "AlphaFold3 run, an AlphaFold Server download or as plain PDB "
+        "files. Starting point of the TCoaRse pipeline."
     ),
     action=run_af3_outputs,
     variables=[af3_folder_variable],

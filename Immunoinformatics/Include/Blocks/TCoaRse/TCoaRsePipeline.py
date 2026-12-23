@@ -86,8 +86,10 @@ af3_dir_variable = PluginVariable(
     id="af3_dir",
     name="AF3 outputs",
     description=(
-        "Folder with the AlphaFold3 predictions. Overrides the folder set in "
-        "the setup page."
+        "Folder with the predicted structures, in any of the three layouts "
+        "TCoaRse detects (local AlphaFold3, AlphaFold Server, or plain PDB "
+        "files named <tcr_id>_<model_number>.pdb). Overrides the folder set "
+        "in the setup page."
     ),
     type=VariableTypes.FOLDER,
 )

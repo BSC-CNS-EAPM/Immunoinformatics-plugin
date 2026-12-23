@@ -27,19 +27,36 @@ The heavy scientific stack is deliberately kept out of `plugin.meta`: the blocks
 shell out to the TCoaRse scripts instead of importing them, so you point the
 plugin at an environment that already works.
 
-### Expected AF3 outputs layout
+### Accepted input layouts
+
+TCoaRse detects the layout itself, so there is nothing to select. Three are
+accepted, and a folder may even mix them.
+
+**A local AlphaFold3 run** — one folder per complex:
 
 ```
-examples/                     <- this folder is what you select
+test_af3/                     <- this folder is what you select
 ├── tcr_17/
-│   ├── tcr_17_model.cif
-│   ├── tcr_17_confidences.json
-│   ├── tcr_17_summary_confidences.json
-│   ├── seed-678364767_sample-0/
+│   ├── seed-444247451_sample-0/
+│   │   ├── tcr_17_..._model.cif
+│   │   └── tcr_17_..._confidences.json
 │   └── …
 ├── tcr_18/
 └── …
 ```
+
+**An AlphaFold Server download** — the `*_model_N.cif` files with their
+`*_job_request.json`, either in one folder or one folder per job. These are
+converted to the layout above before anything else runs, in `af3_staging/`
+inside the flow folder.
+
+**A plain folder of PDB files**, named `<tcr_id>_<model_number>.pdb`. The model
+number is the integer after the **last** underscore, so `TCR_12_A_3.pdb` is
+model 3 of TCR `TCR_12_A`. Several models per TCR, or a single one, both work.
+
+The three example sets of the TCoaRse checkout,
+`examples/inference/test_af3`, `test_af3_server` and `test_pdbs`, are the same
+models in each of the three layouts.
 
 Every result file is prefixed with the **name of the flow**, sanitized into
 something usable as a filename: a flow named `examples` writes

@@ -26,7 +26,11 @@ from tcoarse_utils import (  # type: ignore
 af3_dir_variable = PluginVariable(
     id="af3_dir",
     name="AF3 outputs",
-    description="Folder with the AlphaFold3 predictions (not uploaded).",
+    description=(
+        "Folder with the predicted structures, in any of the three layouts "
+        "TCoaRse detects (local AlphaFold3, AlphaFold Server, or plain PDB "
+        "files). Not uploaded."
+    ),
     type=VariableTypes.FOLDER,
     required=True,
 )

@@ -35,6 +35,11 @@ PYDOCK_CONFIG_NAME = "pydock_config.yaml"
 # The ESMC override has to be importable as `config`, so it needs a folder
 # of its own rather than a file in the run folder.
 ESMC_CONFIG_DIR = "tcoarse_config"
+# Where cp_models.py and process_folder.py convert AlphaFold Server inputs
+# to the local AF3 layout. Their own default is <installation>/af3_staging,
+# which a shared install does not let a user write and which two flows
+# running at once would share.
+AF3_STAGING_DIR = "af3_staging"
 PYDOCK_OUTPUT_DIR = "pydock_output"
 PYDOCK_STAGING_DIR = "pydock_staging"
 
@@ -156,6 +161,7 @@ def quality_metrics_command(
         f" --pdockq-script {shlex.quote(os.path.join(src, 'pdockq.py'))}"
         f" --pdockq2-script {shlex.quote(os.path.join(src, 'pdockq2_pae.py'))}"
         f" --ipsae-script {shlex.quote(os.path.join(src, 'ipsae.py'))}"
+        f" --staging-dir {AF3_STAGING_DIR}"
     )
 
     if fast:
@@ -201,6 +207,7 @@ def copy_models_command(
         f" {shlex.quote(af3_dir)}"
         f" {pdb_dir}"
         f" --workers {workers}"
+        f" --staging-dir {AF3_STAGING_DIR}"
     )
 
 

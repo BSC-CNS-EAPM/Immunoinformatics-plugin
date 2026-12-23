@@ -281,6 +281,7 @@ def test_quality_metrics_command():
     # The Nextflow pipeline passed a file to an argument expecting a folder
     # ae599e4 takes the ipsae script itself, not the folder holding it
     assert f"--ipsae-script {TCOARSE_ROOT}/src/ipsae.py" in command
+    assert "--staging-dir af3_staging" in command
     assert "--ipsae-scripts-dir" not in command
     assert "--fast" not in command
 
@@ -353,6 +354,9 @@ def test_copy_models():
     module.initial_copy_models(block)
 
     assert "cp_models.py" in block.command
+    # The default staging dir is <installation>/af3_staging: read-only on a
+    # shared install, and shared between concurrent flows
+    assert "--staging-dir af3_staging" in block.command
     assert "--workers 4" in block.command
 
     touch(f"{BASENAME}_pdb", directory=True)
@@ -369,7 +373,7 @@ def test_outputs_are_named_after_the_flow():
     module.initial_copy_models(block)
 
     # Not after the AF3 folder, and sanitized into something usable as a path
-    assert block.command.endswith("My_TCoaRse_run_pdb --workers 4")
+    assert " My_TCoaRse_run_pdb --workers 4" in block.command
 
     touch("My_TCoaRse_run_pdb", directory=True)
     module.final_copy_models(block)
@@ -509,6 +513,56 @@ def test_embeddings_override_the_hardcoded_esmc_weights():
     assert 'ESMC_DIR = "/gpfs/projects/bsc40/weights/ESMC-6B"' in shim
     # The real config is re-exported, so every other name still resolves
     assert f"{TCOARSE_ROOT}/src/config.py" in shim
+
+
+
+def test_the_example_set_is_found_in_every_layout():
+    """
+    ae599e4 regrouped the examples under examples/inference, one folder per
+    input format, so the old <root>/examples/<tcr>/seed-*/*_model.cif glob
+    matches nothing and the setup page would report the example set missing.
+
+    The detection has to recognise all three layouts anyway, since a user may
+    configure any of them.
+    """
+    sys.path.insert(0, os.path.join(INCLUDE_DIR, "Pages"))
+    import setup_tcoarse  # type: ignore
+
+    root = tempfile.mkdtemp(prefix="tcoarse_examples_")
+
+    # 1) a local AlphaFold3 run
+    local = os.path.join(root, "test_af3")
+    os.makedirs(os.path.join(local, "tcr_17", "seed-444247451_sample-0"))
+    open(
+        os.path.join(local, "tcr_17", "seed-444247451_sample-0", "tcr_17_model.cif"),
+        "w",
+    ).close()
+
+    # 2) an AlphaFold Server download, unpacked into the folder
+    server = os.path.join(root, "test_af3_server")
+    os.makedirs(server)
+    for model in (0, 1):
+        open(os.path.join(server, f"026_11_02_09_2_model_{model}.cif"), "w").close()
+    open(os.path.join(server, "026_11_02_09_2_job_request.json"), "w").close()
+
+    # 3) plain PDB files, several models per TCR
+    pdbs = os.path.join(root, "test_pdbs")
+    os.makedirs(pdbs)
+    for model in range(3):
+        open(os.path.join(pdbs, f"tcr_17_{model}.pdb"), "w").close()
+    open(os.path.join(pdbs, "tcr_18_0.pdb"), "w").close()
+
+    assert setup_tcoarse._af3_models(local) == ["tcr_17"]
+    assert setup_tcoarse._af3_models(server) == ["026_11_02_09_2"]
+    # One entry per TCR, not per model
+    assert setup_tcoarse._af3_models(pdbs) == ["tcr_17", "tcr_18"]
+
+    # And the example set is looked for where ae599e4 puts it
+    assert setup_tcoarse.EXAMPLE_SET_DIR_NAME == os.path.join(
+        "examples", "inference", "test_af3"
+    )
+
+    shutil.rmtree(root, ignore_errors=True)
 
 
 def test_embeddings_on_cpu():

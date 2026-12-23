@@ -253,22 +253,57 @@ setup_tcoarse_page.addEndpoint(upload_af3_endpoint)
 # ==========================#
 # Example set
 # ==========================#
-EXAMPLE_SET_DIR_NAME = "examples"
+# ae599e4 groups the examples by input format under examples/inference. The
+# local AlphaFold3 one is offered here; the other two, test_af3_server and
+# test_pdbs, are the same models in the other two layouts.
+EXAMPLE_SET_DIR_NAME = os.path.join("examples", "inference", "test_af3")
 
 
-def _af3_model_folders(af3_dir: str) -> typing.List[str]:
+def _af3_models(af3_dir: str) -> typing.List[str]:
     """
-    The subfolders of `af3_dir` holding AlphaFold3 models, in the layout the
-    Copy Models step reads: <tcr>/seed-*/*_model.cif.
+    The entries of `af3_dir` that cp_models.py would read, whichever of the
+    three layouts it holds: a local AlphaFold3 run (<job>/seed-*/*_model.cif),
+    an AlphaFold Server download (<job>/*_model_N.cif, or those files directly
+    in the folder) or plain PDB files named <tcr_id>_<model_number>.pdb.
     """
     import glob
 
-    return [
+    entries = sorted(os.listdir(af3_dir))
+
+    jobs = [
         name
-        for name in sorted(os.listdir(af3_dir))
+        for name in entries
         if os.path.isdir(os.path.join(af3_dir, name))
-        and glob.glob(os.path.join(af3_dir, name, "seed-*", "*_model.cif"))
+        and (
+            glob.glob(os.path.join(af3_dir, name, "seed-*", "*_model.cif"))
+            or glob.glob(os.path.join(af3_dir, name, "*_model_*.cif"))
+        )
     ]
+
+    if jobs:
+        return jobs
+
+    # An AlphaFold Server download, unpacked straight into the folder
+    server = sorted(
+        {
+            os.path.basename(cif).split("_model_")[0]
+            for cif in glob.glob(os.path.join(af3_dir, "*_model_*.cif"))
+        }
+    )
+
+    if server:
+        return server
+
+    # A plain PDB folder: one entry per TCR, not per model
+    return sorted(
+        {
+            name.rsplit("_", 1)[0]
+            for name in entries
+            if name.endswith(".pdb")
+            and "_" in name[:-4]
+            and name[:-4].rsplit("_", 1)[1].isdigit()
+        }
+    )
 
 
 def _describe_example_set(tcoarse_dir: typing.Optional[str]) -> dict:
@@ -289,13 +324,13 @@ def _describe_example_set(tcoarse_dir: typing.Optional[str]) -> dict:
     if not os.path.isdir(af3_dir):
         return {"ok": True, "available": False, "msg": f"'{af3_dir}' does not exist"}
 
-    folders = _af3_model_folders(af3_dir)
+    folders = _af3_models(af3_dir)
 
     if not folders:
         return {
             "ok": True,
             "available": False,
-            "msg": f"'{af3_dir}' holds no AlphaFold3 models",
+            "msg": f"'{af3_dir}' holds no predicted structures",
         }
 
     return {
@@ -311,7 +346,7 @@ def example_set():
     """
     Where the TCoaRse example set is on the machine running Horus, if it is there.
 
-    The examples ship with the TCoaRse-nf checkout, so the folder is resolved
+    The examples ship with the TCoaRse checkout, so the folder is resolved
     from the configured TCoaRse installation instead of being hardcoded. That
     finds it on whichever machine the plugin is set up on -- perry, for the
     shared Horus server -- and reports it as unavailable anywhere else, so the
