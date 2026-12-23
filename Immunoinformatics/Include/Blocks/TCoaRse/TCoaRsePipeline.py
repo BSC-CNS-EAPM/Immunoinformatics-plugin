@@ -38,6 +38,12 @@ from HorusAPI import (
 )
 
 from tcoarse_steps import (  # type: ignore
+    FINAL_OUTPUT_DIR,
+    embeddings_command,
+    final_output_command,
+    predictor_bi_command,
+    predictor_seq_command,
+    write_esmc_config,
     contact_maps_command,
     copy_models_command,
     energetic_scorer_command,
@@ -60,7 +66,11 @@ from tcoarse_utils import (  # type: ignore
     pydock_sif,
     python_exec,
     show_results,
+    bi_model,
+    esmc_weights,
+    seq_model,
     str_model,
+    tcoarse_root,
     variable_or,
 )
 
@@ -100,7 +110,10 @@ af3_dir_variable = PluginVariable(
 predictions_output = PluginVariable(
     id="predictions",
     name="TCoaRse predictions",
-    description="Immunogenicity probability of every TCR.",
+    description=(
+        "One row per TCR, with a score per model that was run, from "
+        "final_results/."
+    ),
     type=VariableTypes.FILE,
     allowedValues=["csv"],
 )
@@ -155,13 +168,37 @@ pdb_dir_output = PluginVariable(
 # ==========================#
 # Other variables
 # ==========================#
+device_variable = PluginVariable(
+    id="device",
+    name="Embeddings device",
+    description=(
+        "Where to run the ESMC embeddings. 'cuda' needs the GPUs variable and "
+        "an 'acc_*' partition; 'cpu' works and is slower."
+    ),
+    type=VariableTypes.STRING_LIST,
+    allowedValues=["cuda", "cpu"],
+    defaultValue="cuda",
+)
+
+models_variable = PluginVariable(
+    id="models",
+    name="Models",
+    description=(
+        "Which predictors to run: any combination of 'str' (structure), 'seq' "
+        "(sequence) and 'bi' (bimodal), comma separated. 'bi' needs both "
+        "branches; 'seq' alone skips the structural steps entirely, and 'str' "
+        "alone skips the embeddings, the only step that wants a GPU."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="str,seq,bi",
+)
+
 chain_map_variable = PluginVariable(
     id="chain_map",
     name="Chain map",
     description=(
-        "Chain mapping, in the order contact_maps.py reads it "
-        "(TCRa:TCRb:peptide:B2M:MHC). It is converted for the energetic "
-        "scorer, which orders the last two the other way round."
+        "Chain mapping, as both contact_maps.py and energetic_scorer.py "
+        "read it: TCRa:TCRb:peptide:MHC:B2M."
     ),
     type=VariableTypes.STRING,
     defaultValue="D:E:C:A:B",
@@ -286,6 +323,29 @@ def _af3_dir(block: SlurmBlock) -> str:
     return str(af3_dir)
 
 
+def _models(block: SlurmBlock) -> typing.Set[str]:
+    """
+    The predictors to run, as inference.nf validates them.
+    """
+    raw = str(_setting(block, "models", models_variable, "str,seq,bi"))
+    models = {name.strip() for name in raw.split(",") if name.strip()}
+
+    unknown = sorted(models - {"str", "seq", "bi"})
+    if unknown:
+        raise Exception(
+            f"Invalid models '{raw}': {', '.join(unknown)}. Use str, seq, bi "
+            f"or a comma-separated combination of them."
+        )
+
+    if not models:
+        raise Exception(
+            "Select at least one model to run: str, seq, bi or a "
+            "comma-separated combination of them."
+        )
+
+    return models
+
+
 def _write_pydock_config(block: SlurmBlock, pdb_dir: str) -> str:
     """
     Write the pyDock config.yaml in the run folder and return its name.
@@ -342,58 +402,117 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     dockq_csv = f"{prefix}_pairwise_dockq.csv"
     energies_csv = f"{prefix}_tcoarse_energies.csv"
     merged_csv = f"{prefix}_tcoarse_pydock_energies.csv"
-    predictions = f"{prefix}_tcoarse_predictions.csv"
+    embeddings_h5 = f"{prefix}_embeddings.h5"
+    str_predictions = f"{prefix}_tcoarse_predictions.csv"
+    seq_predictions = f"{prefix}_esmc_predictions.csv"
+    bi_predictions = f"{prefix}_bimodal_predictions.csv"
+    predictions = os.path.join(FINAL_OUTPUT_DIR, "tcoarse_predictions.csv")
     status_file = f"{prefix}_pipeline_status.tsv"
+
+    # What the job needs sent with it. The AF3 folder is deliberately not in
+    # here (see the tcoarse_utils docstring): every command references it by
+    # its absolute path on the machine that runs the job, so a copy would cost
+    # the whole transfer and change nothing about what is read.
+    uploads: typing.List[str] = []
 
     chain_map = str(_setting(block, "chain_map", chain_map_variable, "D:E:C:A:B"))
 
-    config = _write_pydock_config(block, pdb_dir)
-    model = _setting(block, "model", model_variable, None) or str_model(block)
-
-    total = 8
-
-    copy_models = copy_models_command(block, af3_dir, pdb_dir, job_cpus(block, 4))
-
-    metadata = structure_metadata_command(block, pdb_dir, metadata_csv)
-
-    contact_maps = contact_maps_command(
-        block, pdb_dir, cm_dir, chain_map, cpus
-    )
-
-    pydock = pydock_command(block, config, pydock_tar, cpus)
-
-    dockq = pairwise_dockq_command(block, pdb_dir, dockq_csv, job_cpus(block, 8))
-
-    scorer = energetic_scorer_command(
-        block,
-        pdb_dir,
-        cm_dir,
-        energies_csv,
-        # Contact maps and the scorer order the same five chains differently,
-        # so the mapping configured for the first has to be converted for the
-        # second
-        checked_chain_map(chain_map),
-        int(_setting(block, "energy_threshold", energy_threshold_variable, 7)),
-        cpus,
-        int(_setting(block, "io_workers", io_workers_variable, 8)),
-    )
-
-    merge = merge_energies_command(
-        block, energies_csv, metadata_csv, pydock_tar, merged_csv
-    )
-
-    predictor = predictor_str_command(block, merged_csv, predictions, str(model))
+    models = _models(block)
+    structural = bool({"str", "bi"} & models)
+    sequential = bool({"seq", "bi"} & models)
 
     steps = [
-        ("Copy Models", copy_models),
-        ("Structure Metadata", metadata),
-        ("Contact Maps", contact_maps),
-        ("pyDock Energies", pydock),
-        ("Pairwise DockQ", dockq),
-        ("Energetic Scorer", scorer),
-        ("Merge Energies", merge),
-        ("TCoaRse Predictor", predictor),
+        ("Copy Models", copy_models_command(
+            block, af3_dir, pdb_dir, job_cpus(block, 4)
+        )),
+        ("Structure Metadata", structure_metadata_command(
+            block, pdb_dir, metadata_csv
+        )),
+        ("Pairwise DockQ", pairwise_dockq_command(
+            block, pdb_dir, dockq_csv, job_cpus(block, 8)
+        )),
     ]
+
+    # The energetic features: the structure predictor reads them, and the
+    # bimodal one reads them together with the embeddings
+    if structural:
+        config = _write_pydock_config(block, pdb_dir)
+        uploads.append(config)
+
+        steps += [
+            ("Contact Maps", contact_maps_command(
+                block, pdb_dir, cm_dir, chain_map, cpus
+            )),
+            ("pyDock Energies", pydock_command(
+                block, config, pydock_tar, cpus
+            )),
+            ("Energetic Scorer", energetic_scorer_command(
+                block,
+                pdb_dir,
+                cm_dir,
+                energies_csv,
+                checked_chain_map(chain_map),
+                int(_setting(
+                    block, "energy_threshold", energy_threshold_variable, 7
+                )),
+                cpus,
+                int(_setting(block, "io_workers", io_workers_variable, 8)),
+            )),
+            ("Merge Energies", merge_energies_command(
+                block, energies_csv, metadata_csv, pydock_tar, merged_csv
+            )),
+        ]
+
+    # The one step that wants a GPU, so it is skipped unless a model reads it
+    if sequential:
+        weights = esmc_weights(block)
+        esmc_config = (
+            write_esmc_config(tcoarse_root(block), weights) if weights else None
+        )
+
+        if esmc_config:
+            uploads.append(esmc_config)
+
+        steps.append(("ESMC Embeddings", embeddings_command(
+            block,
+            metadata_csv,
+            embeddings_h5,
+            str(_setting(block, "device", device_variable, "cuda")),
+            True,
+            True,
+            None,
+            esmc_config,
+        )))
+
+    if "str" in models:
+        steps.append(("Structure Predictor", predictor_str_command(
+            block,
+            merged_csv,
+            str_predictions,
+            str(_setting(block, "model", model_variable, None) or str_model(block)),
+        )))
+
+    if "seq" in models:
+        steps.append(("Sequence Predictor", predictor_seq_command(
+            block, metadata_csv, embeddings_h5, seq_predictions, seq_model(block)
+        )))
+
+    if "bi" in models:
+        steps.append(("Bimodal Predictor", predictor_bi_command(
+            block, merged_csv, embeddings_h5, bi_predictions, bi_model(block)
+        )))
+
+    steps.append(("Final Output", final_output_command(
+        block,
+        metadata_csv,
+        FINAL_OUTPUT_DIR,
+        str_predictions if "str" in models else None,
+        seq_predictions if "seq" in models else None,
+        bi_predictions if "bi" in models else None,
+        merged_csv if structural else None,
+    )))
+
+    total = len(steps)
 
     command = "\n".join(
         ["set -e", f"rm -f {status_file}"]
@@ -413,7 +532,9 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             "dockq_csv": dockq_csv,
             "energies_csv": energies_csv,
             "merged_csv": merged_csv,
+            "embeddings_h5": embeddings_h5,
             "predictions": predictions,
+            "final_dir": FINAL_OUTPUT_DIR,
             "status_file": status_file,
         }
     )
@@ -421,12 +542,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     print(f"Running the TCoaRse pipeline on '{af3_dir}'")
     print(f"{total} steps: " + ", ".join(name for name, _ in steps))
 
-    # Only the pyDock config: it is written here and the job needs it. The AF3
-    # folder is deliberately not uploaded (see the tcoarse_utils docstring) --
-    # every command references it by its absolute path on the machine that runs
-    # the job, so sending a copy into the run folder costs the whole transfer
-    # and changes nothing about what is read.
-    launch(block, command, upload=[config])
+    launch(block, command, upload=uploads)
 
 
 def final_tcoarse_pipeline(block: SlurmBlock):
@@ -480,10 +596,10 @@ tcoarsePipelineBlock = SlurmBlock(
     id="tcoarse_pipeline",
     name="TCoaRse Pipeline",
     description=(
-        "Run the whole TCoaRse pipeline on a folder of AlphaFold3 predictions: "
-        "copy models, structure metadata, contact maps, pyDock energies, "
-        "pairwise DockQ, energetic scorer, merge energies and the TCoaRse "
-        "predictor. Configure it from the setup page."
+        "Run the whole TCoaRse pipeline on a folder of predicted structures, "
+        "from the models to the results folder. Which steps run follows the "
+        "models asked for: the structural branch for str and bi, the "
+        "embeddings for seq and bi. Configure it from the setup page."
     ),
     initialAction=initial_tcoarse_pipeline,
     finalAction=final_tcoarse_pipeline,

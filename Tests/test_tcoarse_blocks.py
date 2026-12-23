@@ -947,6 +947,141 @@ def test_pipeline_publishes_only_the_declared_outputs():
     assert "merged_csv" not in block.outputs
 
 
+
+def _pipeline_block(variables=None):
+    """
+    The all-in-one block, with the terms accepted so it reaches its command.
+    """
+    block = FakeBlock(
+        inputs={"af3_dir": touch("af3_outputs", directory=True)},
+        variables=variables or {},
+        config=base_config(),
+        declared=["predictions"],
+    )
+    block.variables["setup_tcoarse"] = {
+        "accepted_non_commercial": True,
+        "accepted_af3_terms": True,
+    }
+
+    return block
+
+
+def test_the_pipeline_runs_every_model_by_default():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block()
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    for script in (
+        "contact_maps.py",
+        "energetic_scorer.py",
+        "merge_energies.py",
+        "emb_generator.py",
+        "predictor_tcoarse_str.py",
+        "predictor_tcoarse_seq.py",
+        "predictor_tcoarse_bi.py",
+        "generate_final_output.py",
+    ):
+        assert script in command, script
+
+
+def test_the_pipeline_runs_the_bimodal_model_alone():
+    """
+    --models bi still needs both branches: the bimodal predictor takes the
+    energetic features and the embeddings together.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block({"models": "bi"})
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "contact_maps.py" in command
+    assert "merge_energies.py" in command
+    assert "emb_generator.py" in command
+    assert "predictor_tcoarse_bi.py" in command
+
+    assert "predictor_tcoarse_str.py" not in command
+    assert "predictor_tcoarse_seq.py" not in command
+
+
+def test_the_pipeline_runs_the_sequence_model_alone():
+    """
+    --models seq needs no structural branch at all: no contact maps, no pyDock,
+    no energies and no feature table.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block({"models": "seq"})
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "emb_generator.py" in command
+    assert "predictor_tcoarse_seq.py" in command
+
+    for script in (
+        "contact_maps.py",
+        "energetic_scorer.py",
+        "merge_energies.py",
+        "pydock",
+        "predictor_tcoarse_str.py",
+        "predictor_tcoarse_bi.py",
+    ):
+        assert script not in command, script
+
+
+def test_the_pipeline_runs_the_structure_model_alone():
+    """
+    --models str needs no embeddings, which is the only GPU step.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block({"models": "str,"})
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "contact_maps.py" in command
+    assert "predictor_tcoarse_str.py" in command
+
+    assert "emb_generator.py" not in command
+    assert "predictor_tcoarse_seq.py" not in command
+    assert "predictor_tcoarse_bi.py" not in command
+
+
+def test_an_unknown_model_is_reported():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block({"models": "str,esmc"})
+
+    try:
+        module.initial_tcoarse_pipeline(block)
+    except Exception as error:
+        assert "esmc" in str(error)
+        assert "str" in str(error)
+    else:
+        raise AssertionError("An unknown model was not reported")
+
+
+def test_the_pipeline_counts_the_steps_it_runs():
+    """
+    The banners number the steps, so the count has to follow the selection
+    rather than the eight steps the pipeline used to have.
+    """
+    module = block_module("TCoaRsePipeline")
+
+    block = _pipeline_block({"models": "seq"})
+    module.initial_tcoarse_pipeline(block)
+    few = block.command
+
+    block = _pipeline_block()
+    module.initial_tcoarse_pipeline(block)
+    many = block.command
+
+    # Pairwise DockQ still runs unconditionally, hence six and not five
+    assert "[6/6] Final Output" in few
+    assert "[12/12] Final Output" in many
+
+
 def test_pipeline_passes_one_chain_map_to_both_scripts():
     """
     In ae599e4 both contact_maps.py and energetic_scorer.py read the chain

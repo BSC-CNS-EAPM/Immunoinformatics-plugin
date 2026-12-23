@@ -198,9 +198,19 @@ Similarities* (how close the new complexes are to the training set — a near
 duplicate makes an optimistic prediction) and *Pairwise DockQ* (how much the
 seeds of one complex agree with each other).
 
-The three predictors are independent: you can run only the sequence branch
-(cheap, no pyDock, no structures beyond `Copy Models` + `Structure Metadata`) or
-only the energy branch. The preset wires all of them.
+The three predictors are independent, and the all-in-one block takes a *Models*
+setting saying which to run — any combination of `str`, `seq` and `bi`,
+comma separated, all three by default. What runs follows from it:
+
+| Models | What runs |
+| --- | --- |
+| `seq` | metadata, embeddings, sequence predictor — no pyDock, no structures |
+| `str` | the structural branch and the structure predictor — no GPU step |
+| `bi` | both branches: the bimodal predictor reads the features and the embeddings together |
+| `str,bi` | the structural branch once, then both predictors |
+
+An unknown name is refused before anything is submitted. The preset wires all
+three predictors as separate blocks instead.
 
 ### Running the preset
 
