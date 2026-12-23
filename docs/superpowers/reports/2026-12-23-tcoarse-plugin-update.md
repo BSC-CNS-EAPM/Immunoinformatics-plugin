@@ -17,7 +17,7 @@ what was changed, what was fixed along the way, and what has not been checked.
 - [Can it run anywhere but MareNostrum?](#can-it-run-anywhere-but-marenostrum)
 - [What was wrong in the old port](#what-was-wrong-in-the-old-port)
 - [The state of the all-in-one block](#the-state-of-the-all-in-one-block)
-- [What the tests actually prove](#what-the-tests-actually-prove)
+- [What has been checked, and how](#what-has-been-checked-and-how)
 - [Problems in TCoaRse itself](#problems-in-tcoarse-itself)
 - [What is left](#what-is-left)
 - [Where everything lives](#where-everything-lives)
@@ -52,11 +52,15 @@ been building commands with flags the new scripts reject.
 - **Three real bugs in the old port** would have produced wrong numbers rather
   than errors. The worst swapped two protein chains, which silently removes a
   whole class of contacts from the scoring.
-- **Four problems in TCoaRse itself**, found by reading it closely. One of them
-  changes predictions quietly and needs the author to settle it.
-- **59 automated tests**, up from 25. They check the commands, the uploads and
-  the outputs. They do not check the user interface, and nothing has been run on
-  a cluster outside BSC.
+- **Five problems in TCoaRse itself.** Four found by reading it closely, one by
+  running it. Two change results quietly; one of those needs the author to
+  settle it.
+- **The pipeline was then run**, on all three example layouts, every step but
+  the two needing weights this machine does not have. It completes, and running
+  it found three defects that reading had not — two of them in this plugin.
+- **60 automated tests**, up from 25. They check the commands, the uploads and
+  the outputs; they do not open the user interface, and nothing has run on a
+  cluster outside BSC.
 
 ## What the new TCoaRse needed
 
@@ -132,7 +136,7 @@ Four changes:
 
 One caveat, stated plainly: **this has never been run on a non-BSC cluster.**
 The generic script is tested; the decision to use it is not, for the reason
-given in [what the tests actually prove](#what-the-tests-actually-prove).
+given in [what has been checked](#what-has-been-checked-and-how).
 
 ## What was wrong in the old port
 
@@ -212,31 +216,102 @@ uploads and the round trip to the storage endpoint have only been reasoned
 about, never clicked. That is the single largest untested surface in this work,
 and it is worth an hour with the plugin installed before anyone relies on it.
 
-## What the tests actually prove
+## What has been checked, and how
 
-The suite grew from 25 tests to 59, and is green at every one of the twelve
-commits. What it does is replace the block runtime with a fake and the job
-launcher with a recorder, so each test runs a block's action and inspects the
-command it would have submitted, the files it would have uploaded and the
-outputs it declared. That needs neither a cluster nor TCoaRse's dependencies.
+Two different things, and it is worth keeping them apart.
 
-This is a real check of the part that was broken — the commands — and no check
-at all of three things:
+### The 60 automated tests
 
-1. **The user interface.** No test opens the page.
-2. **The choice of job builder.** Reaching the generic SLURM branch requires the
-   BSC library, which the test environment deliberately does not install. The
-   generic script itself is tested, including that it omits what it was not
-   given; the `else` that selects it is covered only by reading.
-3. **Whether TCoaRse's scripts accept these commands.** The flags were verified
-   against the checkout by reading every script's argument parser, not by
-   running them.
-
-Run them with:
+They replace the block runtime with a fake and the job launcher with a
+recorder, so each one runs a block's action and inspects the command it would
+have submitted, the files it would have uploaded and the outputs it declared.
+That needs neither a cluster nor TCoaRse's dependencies, and it is a real check
+of the part that was broken — the commands.
 
 ```bash
 ~/micromamba/envs/horus/bin/python Tests/test_tcoarse_blocks.py
 ```
+
+### The pipeline, actually run
+
+The tests cannot tell whether TCoaRse's scripts *accept* those commands. So
+`devtools/run_tcoarse_examples.py` builds each command with the same builders
+the blocks use and runs it, against the example sets TCoaRse ships.
+
+Everything below was run on this laptop, Python 3.10, 4 CPUs, Singularity for
+pyDock. **The whole pipeline completes**, on all three input layouts:
+
+| layout | detected as | models | metadata | energies | merged | predictions |
+|---|---|---|---|---|---|---|
+| `test_pdbs` | PDB | 55 | 55 | 55 | 55 | 11 |
+| `test_af3` | local AF3 | 55 | 55 | 55 | 55 | 11 |
+| `test_af3_server` | AF Server | 10 | 10 | 10 | 10 | 2 |
+
+No row is lost between one step and the next, each layout is detected without
+being told, and all three write the same deliverables. Predictions come out one
+per TCR with populated scores — `tcoarse_str` from 0.0013 to 0.306 across the
+eleven in `test_af3`.
+
+A single run with **every analysis switched on**, which is the all-in-one block
+at its fullest, takes about seven minutes for 55 models:
+
+| step | time | | step | time |
+|---|---|---|---|---|
+| Copy Models | 4.8 s | | Replica Consensus | 31.4 s |
+| Structure Metadata | 2.2 s | | Contact Maps | 6.1 s |
+| Quality Metrics | 166.3 s | | pyDock Energies | 84.6 s |
+| Quality Tier | 1.1 s | | Energetic Scorer | 4.7 s |
+| AF3 Similarities | 113.7 s | | Merge Energies | 0.5 s |
+| | | | Structure Predictor | 0.8 s |
+| | | | Final Output | 0.4 s |
+
+Its predictions table carries `ipsae_d0chn` alongside the score, which is the
+quality metric reaching the final table only because the quality analysis ran —
+the wiring R8 asked for, and something no unit test could show.
+
+**Running it found three things reading had not.** Each is its own commit:
+
+- **`pdb-tools` was missing from `devtools/tcoarse-env.yml`.** Nothing imports
+  it; two scripts pipe PDB files through its command-line programs. An
+  environment built from this repository failed two of the three analyses with
+  exit 127. (The blocks were already right: they put the interpreter's `bin/`
+  on the job's `PATH`. The first diagnosis blamed them, wrongly — the harness
+  was the thing not doing it.)
+- **pyDock archives accumulated across runs.** `worker_chunk.py` keeps results
+  in `$TMPDIR/pydock_array_${SLURM_JOB_ID:-local}_<chunk>`, and off SLURM that
+  job id is the literal `local`, so every local run shares one never-cleaned
+  folder and tars whatever is in it. Running two layouts in a row gave 110
+  energy rows for 55 models. `merge_energies` joins on the TCoaRse energies, so
+  the totals still came out right — which is exactly what made it worth
+  fixing. The step now gets a folder of its own.
+- **The quality analysis exits 0 on a folder of PDB files.** It reports "Found
+  0 TCR folders", writes nothing, and succeeds; the step after it then dies
+  with a `FileNotFoundError` naming a CSV. This settles a question the code
+  could not: the block's up-front refusal is necessary, not over-cautious.
+
+Four awkward inputs behave:
+
+| input | what happens |
+|---|---|
+| one model of one TCR | consensus exits 0, header-only CSV, no crash |
+| an empty folder | `cp_models.py` fails loudly, naming the folder |
+| all three layouts mixed in one folder | 5 + 5 + 1 detected and staged correctly |
+| `tcr_12_A_3.pdb` + `tcr_12_B_3.pdb` | **one survives**, silently — upstream issue 2 |
+
+### What is still unchecked
+
+1. **The sequence and bimodal models.** Both need the ESMC-6B weights, which
+   are not on this machine. Eleven of the fourteen steps ran; the three that
+   did not are all downstream of that one missing folder, and verifying them
+   means a run on MareNostrum.
+2. **The user interface.** No test and no run opens the setup page.
+3. **The choice of job builder.** The generic SLURM script is tested, including
+   that it omits what it was not given, but reaching it needs the BSC library
+   the test environment deliberately omits — and no non-BSC cluster has been
+   tried.
+4. **Whether the predictions are *correct*.** Everything above shows the
+   scripts accept the commands and return the expected shape and count. There
+   is no reference output in the repository to check a score against.
 
 ## Problems in TCoaRse itself
 
@@ -262,7 +337,10 @@ committed duplicates whose contents differ from the top-level files.
 ## What is left
 
 - **Open the page in a running Horus** and exercise the threshold gate, the
-  uploads and the storage endpoint. The largest untested surface.
+  uploads and the storage endpoint. Now the largest untested surface by some
+  way, since the pipeline underneath it has been run.
+- **Run the sequence and bimodal models** wherever the ESMC-6B weights live.
+  Three of the fourteen steps have never executed.
 - **Run it once on a non-BSC cluster.** The first one will probably turn up
   something about module names or how that site expects `--account`.
 - **Add the ESMC device to the page**, for a hosted server where the page is the
