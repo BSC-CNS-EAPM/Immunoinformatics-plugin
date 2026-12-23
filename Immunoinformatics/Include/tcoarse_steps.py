@@ -40,6 +40,9 @@ ESMC_CONFIG_DIR = "tcoarse_config"
 # which a shared install does not let a user write and which two flows
 # running at once would share.
 AF3_STAGING_DIR = "af3_staging"
+# Where generate_final_output.py writes the deliverables. The intermediates
+# stay in the flow folder, which a user may clear out.
+FINAL_OUTPUT_DIR = "final_results"
 PYDOCK_OUTPUT_DIR = "pydock_output"
 PYDOCK_STAGING_DIR = "pydock_staging"
 
@@ -439,6 +442,70 @@ def embeddings_command(
 
     if batch_size:
         command += f" -b {int(batch_size)}"
+
+    return command
+
+
+def final_output_command(
+    block: PluginBlock,
+    metadata_csv: str,
+    out_dir: str = FINAL_OUTPUT_DIR,
+    str_predictions: typing.Optional[str] = None,
+    seq_predictions: typing.Optional[str] = None,
+    bi_predictions: typing.Optional[str] = None,
+    pydock_csv: typing.Optional[str] = None,
+    metrics_csv: typing.Optional[str] = None,
+    consensus_csv: typing.Optional[str] = None,
+    sim_seq_csv: typing.Optional[str] = None,
+    sim_str_csv: typing.Optional[str] = None,
+    metric: typing.Optional[str] = None,
+) -> str:
+    """
+    Collect every table into the deliverables of the run.
+
+    The script requires the metadata, the output folder and at least one of the
+    three prediction files; every other table is left off when it is not there.
+    It always adjusts the scores, as inference.nf does, and takes a quality
+    metric only when the metrics table is there to read it from.
+    """
+    if not any((str_predictions, seq_predictions, bi_predictions)):
+        raise Exception(
+            "Connect at least one prediction file (structure, sequence or "
+            "bimodal) to the Final Output block."
+        )
+
+    if metric and not metrics_csv:
+        raise Exception(
+            f"The quality metric '{metric}' needs the metrics table: connect "
+            f"the 'Quality Metrics' block, or clear the metric."
+        )
+
+    command = (
+        f"{python_exec(block)}"
+        f" {shlex.quote(script_path(block, 'generate_final_output.py'))}"
+        f" -metadata {metadata_csv}"
+    )
+
+    # The order inference.nf uses, so the two are easy to compare
+    optional = (
+        ("-pydock", pydock_csv),
+        ("-tcoarse_str", str_predictions),
+        ("-tcoarse_seq", seq_predictions),
+        ("-tcoarse_bi", bi_predictions),
+        ("-qm", metrics_csv),
+        ("-sim_seq", sim_seq_csv),
+        ("-sim_str", sim_str_csv),
+        ("-pw", consensus_csv),
+    )
+
+    for flag, path in optional:
+        if path:
+            command += f" {flag} {path}"
+
+    command += f" -o {out_dir} -adj"
+
+    if metric:
+        command += f" -metric {shlex.quote(str(metric))}"
 
     return command
 

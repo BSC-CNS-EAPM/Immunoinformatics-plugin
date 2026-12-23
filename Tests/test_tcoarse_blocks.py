@@ -176,6 +176,7 @@ MODULES = {
         "Similarities",
         "Embeddings",
         "PredictorSeq",
+        "FinalOutput",
         "PyDockEnergies",
         "ContactMaps",
         "PairwiseDockQ",
@@ -563,6 +564,115 @@ def test_the_example_set_is_found_in_every_layout():
     )
 
     shutil.rmtree(root, ignore_errors=True)
+
+
+
+def test_final_output_with_one_predictor():
+    """
+    generate_final_output.py requires -metadata, -o and at least one of the
+    three prediction files; everything else is optional and is simply left off.
+    """
+    module = block_module("FinalOutput")
+    block = FakeBlock(
+        inputs={
+            "metadata_csv": touch(f"{BASENAME}_metadata.csv"),
+            "bi_predictions_csv": touch(f"{BASENAME}_bimodal_predictions.csv"),
+        },
+        variables={"open_results": False},
+        config=base_config(),
+    )
+
+    module.initial_final_output(block)
+    command = block.command
+
+    assert "generate_final_output.py" in command
+    assert f"-metadata {BASENAME}_metadata.csv" in command
+    assert f"-tcoarse_bi {BASENAME}_bimodal_predictions.csv" in command
+    assert "-o final_results" in command
+    # inference.nf always adjusts
+    assert "-adj" in command
+
+    # Nothing that was not given is passed
+    for flag in ("-tcoarse_str", "-tcoarse_seq", "-pydock", "-qm", "-pw",
+                 "-sim_seq", "-sim_str", "-metric"):
+        assert flag not in command
+
+    os.makedirs("final_results", exist_ok=True)
+    touch(os.path.join("final_results", "tcoarse_predictions.csv"))
+    module.final_final_output(block)
+
+    assert block.outputs["predictions_csv"].endswith("tcoarse_predictions.csv")
+    assert block.outputs["final_dir"].endswith("final_results")
+
+
+def test_final_output_with_every_table():
+    module = block_module("FinalOutput")
+    block = FakeBlock(
+        inputs={
+            "metadata_csv": touch(f"{BASENAME}_metadata.csv"),
+            "str_predictions_csv": touch(f"{BASENAME}_tcoarse_predictions.csv"),
+            "seq_predictions_csv": touch(f"{BASENAME}_esmc_predictions.csv"),
+            "bi_predictions_csv": touch(f"{BASENAME}_bimodal_predictions.csv"),
+            "merged_csv": touch(f"{BASENAME}_tcoarse_pydock_energies.csv"),
+            "metrics_csv": touch(f"{BASENAME}_metrics.csv"),
+            "consensus_csv": touch(f"{BASENAME}_consensus.csv"),
+            "sim_seq_csv": touch("sim_seq.csv"),
+            "sim_str_csv": touch("sim_str.csv"),
+        },
+        variables={"quality_metric": "ipsae_d0chn", "open_results": False},
+        config=base_config(),
+    )
+
+    module.initial_final_output(block)
+    command = block.command
+
+    for flag in ("-tcoarse_str", "-tcoarse_seq", "-tcoarse_bi", "-pydock",
+                 "-qm", "-pw", "-sim_seq", "-sim_str"):
+        assert flag in command
+
+    assert "-metric ipsae_d0chn" in command
+    assert len(block.uploads) == 9
+
+
+def test_final_output_needs_a_prediction():
+    """
+    Without one the script exits on argparse, after the job has queued.
+    """
+    module = block_module("FinalOutput")
+    block = FakeBlock(
+        inputs={"metadata_csv": touch(f"{BASENAME}_metadata.csv")},
+        config=base_config(),
+    )
+
+    try:
+        module.initial_final_output(block)
+    except Exception as error:
+        assert "prediction" in str(error).lower()
+    else:
+        raise AssertionError("A missing prediction file was not reported")
+
+
+def test_the_quality_metric_needs_the_metrics_table():
+    """
+    -metric X makes generate_final_output.py require that column in a
+    non-empty -qm file, so asking for one without the table cannot work.
+    """
+    module = block_module("FinalOutput")
+    block = FakeBlock(
+        inputs={
+            "metadata_csv": touch(f"{BASENAME}_metadata.csv"),
+            "bi_predictions_csv": touch(f"{BASENAME}_bimodal_predictions.csv"),
+        },
+        variables={"quality_metric": "ipsae_d0chn"},
+        config=base_config(),
+    )
+
+    try:
+        module.initial_final_output(block)
+    except Exception as error:
+        assert "metrics" in str(error).lower()
+    else:
+        raise AssertionError("A metric without the metrics table was not reported")
 
 
 def test_embeddings_on_cpu():

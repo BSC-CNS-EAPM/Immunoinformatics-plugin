@@ -112,6 +112,10 @@ def create_plugin():
 
     immunoPlugin.addBlock(predictorBiBlock)
 
+    from Blocks.TCoaRse.FinalOutput import finalOutputBlock  # type: ignore
+
+    immunoPlugin.addBlock(finalOutputBlock)
+
     # ========== Configs ========== #
     from Configs.columns_to_delete import columns_to_delete_config
 

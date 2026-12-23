@@ -392,6 +392,27 @@ Predicts binding combining the energetic features with the ESMC embeddings.
 - **Variables** — *Model* (overrides `tcoarse_bi.json`), *Show results* (on)
 - **Outputs** — *Bimodal predictions* → `<name>_bimodal_predictions.csv`
 
+### Final Output · `tcoarse_final_output`
+
+Collects the predictions and whichever analyses were run into one folder of
+deliverables. Everything but the metadata and one prediction file is optional:
+connect what the run produced and the rest is left off.
+
+- **Runs** `generate_final_output.py`
+- **Inputs** — *Metadata CSV* (required) and, each optional, the *Structure*,
+  *Sequence* and *Bimodal predictions*, *Merged features*, *Quality metrics*,
+  *Replica consensus*, *Sequence* and *Structure similarities*. At least one
+  of the three prediction tables is needed.
+- **Variables** — *Quality metric* (empty; needs the metrics table),
+  *Show results* (on)
+- **Outputs** — *TCoaRse predictions* → `final_results/tcoarse_predictions.csv`,
+  *Results folder* → `final_results/`
+
+The scores are always adjusted for coverage, as `inference.nf` does. Giving a
+*Quality metric* additionally combines each TCR's score with its best model by
+that column, which is why it needs the metrics table; the block refuses the
+metric without it rather than letting the job fail on argparse.
+
 ---
 
 ## 6. Results

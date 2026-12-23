@@ -43,6 +43,7 @@ LAYOUT = [
     ("MergeEnergies", "mergeEnergiesBlock", 1120.0, 580.0),
     ("PredictorStr", "predictorStrBlock", 1480.0, 500.0),
     ("PredictorBi", "predictorBiBlock", 1480.0, 720.0),
+    ("FinalOutput", "finalOutputBlock", 1840.0, 400.0),
 ]
 
 # (origin module, output id, destination module, input id)
@@ -67,6 +68,15 @@ CONNECTIONS = [
     ("PyDockEnergies", "pydock_tar", "MergeEnergies", "pydock_tar"),
     ("MergeEnergies", "merged_csv", "PredictorStr", "merged_csv"),
     ("MergeEnergies", "merged_csv", "PredictorBi", "merged_csv"),
+    ("StructureMetadata", "metadata_csv", "FinalOutput", "metadata_csv"),
+    ("PredictorStr", "tcoarse_predictions_csv", "FinalOutput", "str_predictions_csv"),
+    ("PredictorSeq", "esmc_predictions_csv", "FinalOutput", "seq_predictions_csv"),
+    ("PredictorBi", "bimodal_predictions_csv", "FinalOutput", "bi_predictions_csv"),
+    ("MergeEnergies", "merged_csv", "FinalOutput", "merged_csv"),
+    ("QualityMetrics", "metrics_csv", "FinalOutput", "metrics_csv"),
+    ("PairwiseDockQ", "pairwise_dockq_csv", "FinalOutput", "consensus_csv"),
+    ("Similarities", "sim_seq_csv", "FinalOutput", "sim_seq_csv"),
+    ("Similarities", "sim_str_csv", "FinalOutput", "sim_str_csv"),
 ]
 
 
