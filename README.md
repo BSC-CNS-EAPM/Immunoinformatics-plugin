@@ -65,6 +65,19 @@ so they check the command, the uploaded files and the outputs of every block
 without needing the TCoaRse dependencies or a cluster. Point `HORUS_PATH` at the
 Horus checkout if it is not in `~/GitHub/horus`.
 
+The suite fakes the runtime, so it checks what the plugin *would* submit, never
+whether TCoaRse's scripts accept it. For that, run the built commands against
+TCoaRse's own examples:
+
+```bash
+python devtools/run_tcoarse_examples.py --layout test_pdbs --steps structure
+```
+
+`--dry-run` prints every command and runs none, which is enough to catch a
+builder called with the wrong arguments. `--steps` picks a group
+(`structure`, `analyses`, `consensus`, `embeddings`, `all`); the ESMC groups
+need the ESMC-6B weights and cannot run on a machine without them.
+
 Regenerate the flow preset after changing any block id:
 
 ```bash
