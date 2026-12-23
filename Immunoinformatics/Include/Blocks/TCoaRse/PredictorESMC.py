@@ -4,11 +4,10 @@ Sequence-only (ESMC) predictor of TCR-pMHC binding.
 Port of the `predictor_esmc` process of tcoarse_prediction.nf.
 """
 
-import shlex
-
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
+from tcoarse_steps import predictor_seq_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
@@ -17,9 +16,7 @@ from tcoarse_utils import (  # type: ignore
     esmc_model,
     finish,
     launch,
-    python_exec,
     required_input,
-    script_path,
     show_results,
     stage,
     variable_or,
@@ -90,12 +87,8 @@ def initial_predictor_esmc(block: SlurmBlock):
     predictions = f"{prefix}_esmc_predictions.csv"
     model = variable_or(block, model_variable, None) or esmc_model(block)
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_esmc.py'))}"
-        f" -df {metadata_csv}"
-        f" -emb {embeddings}"
-        f" -m {shlex.quote(str(model))}"
-        f" -out {predictions}"
+    command = predictor_seq_command(
+        block, metadata_csv, embeddings, predictions, str(model)
     )
 
     block.extraData["esmc_predictions_csv"] = predictions

@@ -21,11 +21,14 @@ import typing
 from HorusAPI import PluginBlock
 
 from tcoarse_utils import (  # type: ignore
+    af3_training_csv,
+    af3_training_pdbs,
     potential_dir,
     pydock_dir,
     pydock_sif,
     python_exec,
     script_path,
+    src_dir,
 )
 
 PYDOCK_CONFIG_NAME = "pydock_config.yaml"
@@ -81,6 +84,67 @@ def parse_pydock_modules(raw: typing.Any) -> typing.List[str]:
     ]
 
 
+def quality_metrics_command(
+    block: PluginBlock,
+    af3_dir: str,
+    metrics_csv: str,
+    threshold: int,
+    workers: int,
+    seed_workers: int,
+    fast: bool,
+    verbose: bool,
+) -> str:
+    """
+    Compute the quality metrics of every AF3 model.
+    """
+    src = src_dir(block)
+
+    command = (
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'process_folder.py'))}"
+        f" {shlex.quote(af3_dir)}"
+        f" --output {metrics_csv}"
+        f" --threshold {int(threshold)}"
+        f" --workers {int(workers)}"
+        f" --seed-workers {int(seed_workers)}"
+        f" --pdockq-script {shlex.quote(os.path.join(src, 'pdockq.py'))}"
+        f" --pdockq2-script {shlex.quote(os.path.join(src, 'pdockq2_pae.py'))}"
+        # The Nextflow pipeline passed a file here, but process_folder.py joins
+        # "ipsae.py" to this value, so it must be the folder holding the script.
+        f" --ipsae-scripts-dir {shlex.quote(src)}"
+    )
+
+    if fast:
+        command += " --fast"
+
+    if verbose:
+        command += " --verbose"
+
+    return command
+
+
+def quality_tier_command(
+    block: PluginBlock,
+    metrics_csv: str,
+    quality_csv: str,
+    model: str,
+    thresholds: typing.Optional[str] = None,
+) -> str:
+    """
+    Classify the models into quality tiers with the pretrained random forest.
+    """
+    command = (
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'quality_tier.py'))}"
+        f" --test {metrics_csv}"
+        f" --model {shlex.quote(str(model))}"
+        f" --output {quality_csv}"
+    )
+
+    if thresholds:
+        command += f" --thresholds {shlex.quote(str(thresholds))}"
+
+    return command
+
+
 def copy_models_command(
     block: PluginBlock, af3_dir: str, pdb_dir: str, workers: int
 ) -> str:
@@ -105,6 +169,29 @@ def structure_metadata_command(
         f"{python_exec(block)} {shlex.quote(script_path(block, 'metadata_from_str.py'))}"
         f" {pdb_dir}"
         f" -o {metadata_csv}"
+    )
+
+
+def similarities_command(
+    block: PluginBlock,
+    metadata_csv: str,
+    pdb_dir: str,
+    sim_seq_csv: str,
+    sim_str_csv: str,
+    workers: int,
+) -> str:
+    """
+    Compare the new models with the set the models were trained on.
+    """
+    return (
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'similarities_af3.py'))}"
+        f" -pre {shlex.quote(af3_training_csv(block))}"
+        f" -post {metadata_csv}"
+        f" -pre_pdb {shlex.quote(af3_training_pdbs(block))}"
+        f" -post_pdb {pdb_dir}"
+        f" -o_seq {sim_seq_csv}"
+        f" -o_str {sim_str_csv}"
+        f" -n_jobs {int(workers)}"
     )
 
 
@@ -284,6 +371,37 @@ def merge_energies_command(
     return command
 
 
+def embeddings_command(
+    block: PluginBlock,
+    metadata_csv: str,
+    embeddings_h5: str,
+    device: str,
+    normalized: bool,
+    no_compile: bool,
+    batch_size: typing.Optional[int] = None,
+) -> str:
+    """
+    Generate the ESMC embeddings of the sequences in the metadata table.
+    """
+    command = (
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'emb_generator.py'))}"
+        f" -i {metadata_csv}"
+        f" -o {embeddings_h5}"
+        f" -d {shlex.quote(device)}"
+    )
+
+    if normalized:
+        command += " -norm"
+
+    if no_compile:
+        command += " --no-compile"
+
+    if batch_size:
+        command += f" -b {int(batch_size)}"
+
+    return command
+
+
 def predictor_tcoarse_command(
     block: PluginBlock, merged_csv: str, predictions: str, model: str
 ) -> str:
@@ -293,6 +411,44 @@ def predictor_tcoarse_command(
     return (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_tcoarse.py'))}"
         f" -df {merged_csv}"
+        f" -m {shlex.quote(str(model))}"
+        f" -out {predictions}"
+    )
+
+
+def predictor_seq_command(
+    block: PluginBlock,
+    metadata_csv: str,
+    embeddings_h5: str,
+    predictions: str,
+    model: str,
+) -> str:
+    """
+    Score the models from the sequence embeddings alone.
+    """
+    return (
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_esmc.py'))}"
+        f" -df {metadata_csv}"
+        f" -emb {embeddings_h5}"
+        f" -m {shlex.quote(str(model))}"
+        f" -out {predictions}"
+    )
+
+
+def predictor_bi_command(
+    block: PluginBlock,
+    merged_csv: str,
+    embeddings_h5: str,
+    predictions: str,
+    model: str,
+) -> str:
+    """
+    Score the models from the energetic features and the embeddings together.
+    """
+    return (
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_bimodal.py'))}"
+        f" -df {merged_csv}"
+        f" -emb {embeddings_h5}"
         f" -m {shlex.quote(str(model))}"
         f" -out {predictions}"
     )

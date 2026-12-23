@@ -6,11 +6,10 @@ only GPU step of the pipeline: request the GPUs with the shared "GPUs" Slurm
 variable and an 'acc_*' partition.
 """
 
-import shlex
-
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES, gpusVariable  # type: ignore
+from tcoarse_steps import embeddings_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
@@ -18,9 +17,7 @@ from tcoarse_utils import (  # type: ignore
     ensure_produced,
     finish,
     launch,
-    python_exec,
     required_input,
-    script_path,
     stage,
     variable_or,
 )
@@ -96,22 +93,15 @@ def initial_embeddings(block: SlurmBlock):
     device = str(variable_or(block, device_variable, "cuda"))
     embeddings = f"{prefix}_embeddings.h5"
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'emb_generator.py'))}"
-        f" -i {metadata_csv}"
-        f" -o {embeddings}"
-        f" -d {shlex.quote(device)}"
+    command = embeddings_command(
+        block,
+        metadata_csv,
+        embeddings,
+        device,
+        bool(variable_or(block, normalized_variable, True)),
+        bool(variable_or(block, no_compile_variable, True)),
+        variable_or(block, batch_size_variable, None),
     )
-
-    if variable_or(block, normalized_variable, True):
-        command += " -norm"
-
-    if variable_or(block, no_compile_variable, True):
-        command += " --no-compile"
-
-    batch_size = variable_or(block, batch_size_variable, None)
-    if batch_size:
-        command += f" -b {int(batch_size)}"
 
     block.extraData["embeddings_h5"] = embeddings
 

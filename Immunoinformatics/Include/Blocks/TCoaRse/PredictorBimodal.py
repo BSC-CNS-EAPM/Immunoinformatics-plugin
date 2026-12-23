@@ -4,11 +4,10 @@ Bimodal predictor: energies + ESMC embeddings.
 Port of the `predictor_bimodal` process of tcoarse_prediction.nf.
 """
 
-import shlex
-
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
+from tcoarse_steps import predictor_bi_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
@@ -17,9 +16,7 @@ from tcoarse_utils import (  # type: ignore
     ensure_produced,
     finish,
     launch,
-    python_exec,
     required_input,
-    script_path,
     show_results,
     stage,
     variable_or,
@@ -90,12 +87,8 @@ def initial_predictor_bimodal(block: SlurmBlock):
     predictions = f"{prefix}_bimodal_predictions.csv"
     model = variable_or(block, model_variable, None) or bimodal_model(block)
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_bimodal.py'))}"
-        f" -df {merged_csv}"
-        f" -emb {embeddings}"
-        f" -m {shlex.quote(str(model))}"
-        f" -out {predictions}"
+    command = predictor_bi_command(
+        block, merged_csv, embeddings, predictions, str(model)
     )
 
     block.extraData["bimodal_predictions_csv"] = predictions
