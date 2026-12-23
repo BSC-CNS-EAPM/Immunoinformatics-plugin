@@ -318,10 +318,8 @@ scorer.
 
 - **Runs** `contact_maps.py`
 - **Inputs** — *PDB folder*
-- **Variables** — *Chain map* (`D:E:C:B:A`), *Predicted structures* (on)
+- **Variables** — *Chain map* (`D:E:C:A:B`)
 - **Outputs** — *Contact maps folder* → `<name>_cm/`
-- *Predicted structures* is the script's `-notexp`: keep it on for AlphaFold3
-  models, turn it off for experimental structures.
 
 ### Pairwise DockQ · `tcoarse_pairwise_dockq`
 
@@ -340,10 +338,11 @@ statistical potentials.
 - **Runs** `energetic_scorer.py`
 - **Inputs** — *Contact maps folder*, *PDB folder*
 - **Variables** — *Chain map* (`D:E:C:A:B`), *Contact threshold* (7 Å),
-  *IO workers* (8), *Predicted structures* (on)
+  *IO workers* (8)
 - **Outputs** — *TCoaRse energies* → `<name>_tcoarse_energies.csv`
-- Note the chain map default differs from *Contact Maps* — that mirrors the
-  defaults of the two scripts.
+- The chain map is `tcra:tcrb:peptide:mhc:b2m`, the same order *Contact Maps*
+  takes. The script's `-chains` help text advertises the reverse order; it is
+  wrong, and following it zeroes every TCR-MHC and peptide-MHC contact.
 
 ### Merge Energies · `tcoarse_merge_energies`
 

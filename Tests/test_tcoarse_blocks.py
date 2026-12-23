@@ -541,7 +541,7 @@ def test_contact_maps():
     module = block_module("ContactMaps")
     block = FakeBlock(
         inputs={"pdb_dir": touch(f"{BASENAME}_pdb", directory=True)},
-        variables={"cpus_per_task": 16, "not_experimental": True},
+        variables={"cpus_per_task": 16},
         config=base_config(),
     )
 
@@ -549,9 +549,10 @@ def test_contact_maps():
     command = block.command
 
     assert "contact_maps.py" in command
-    assert "-cm D:E:C:B:A" in command
+    # tcra:tcrb:peptide:mhc:b2m, the order both scripts read
+    assert "-cm D:E:C:A:B" in command
     assert "-workers 16" in command
-    assert command.endswith("-notexp")
+    assert "-notexp" not in command
 
     touch(f"{BASENAME}_cm", directory=True)
     module.final_contact_maps(block)
@@ -736,13 +737,16 @@ def test_pipeline_publishes_only_the_declared_outputs():
     assert "merged_csv" not in block.outputs
 
 
-def test_pipeline_converts_the_chain_map_for_the_scorer():
+def test_pipeline_passes_one_chain_map_to_both_scripts():
     """
-    contact_maps.py reads the chains as tcra:tcrb:peptide:b2m:mhc and
-    energetic_scorer.py as tcra:tcrb:peptide:mhc:b2m. The pipeline configures
-    both from one setting, so the scorer has to be handed the converted one:
-    with the contact-maps mapping it looks for the TCR-MHC and peptide-MHC
-    contacts on the B2M chain and reports zero for every model.
+    In ae599e4 both contact_maps.py and energetic_scorer.py read the chain
+    map as tcra:tcrb:peptide:mhc:b2m -- each assigns cm[3] to the MHC and
+    cm[4] to the B2M. The pipeline therefore hands both the same string.
+
+    The help text of energetic_scorer.py still advertises the reverse
+    order, and a reader who follows it swaps the MHC with the B2M and
+    silently zeroes every TCR-MHC and peptide-MHC contact. The code, not
+    the help text, is what this pins.
     """
     module = block_module("TCoaRsePipeline")
 
@@ -765,7 +769,7 @@ def test_pipeline_converts_the_chain_map_for_the_scorer():
     assert "-cm D:E:C:B:A" in command
 
     assert "energetic_scorer.py" in command
-    assert "-chains D:E:C:A:B" in command
+    assert "-chains D:E:C:B:A" in command
 
 
 def test_pipeline_uploads_only_the_pydock_config():

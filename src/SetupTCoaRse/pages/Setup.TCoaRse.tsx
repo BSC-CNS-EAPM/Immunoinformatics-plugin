@@ -53,8 +53,7 @@ const STEPS = [
  *  exactly what the block would have used on its own. */
 const DEFAULTS: TCoaRseSettings = {
   af3_dir: "",
-  chain_map: "D:E:C:B:A",
-  not_experimental: true,
+  chain_map: "D:E:C:A:B",
   energy_threshold: 7,
   io_workers: 8,
   chunk_size: 5000,
@@ -486,15 +485,6 @@ export function SetupTCoaRseMain() {
               value={settings.chain_map}
               onChange={(event) =>
                 update("chain_map", event.currentTarget.value)
-              }
-            />
-
-            <Switch
-              label="Predicted structures"
-              description="The models come from a predictor, not from an experiment."
-              checked={settings.not_experimental}
-              onChange={(event) =>
-                update("not_experimental", event.currentTarget.checked)
               }
             />
 

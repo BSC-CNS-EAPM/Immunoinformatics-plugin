@@ -81,17 +81,6 @@ io_workers_variable = PluginVariable(
     defaultValue=8,
 )
 
-not_experimental_variable = PluginVariable(
-    id="not_experimental",
-    name="Predicted structures",
-    description=(
-        "The structures are predicted (AlphaFold3) instead of experimental. "
-        "Keep it enabled for the standard pipeline."
-    ),
-    type=VariableTypes.BOOLEAN,
-    defaultValue=True,
-)
-
 
 def initial_energetic_scorer(block: SlurmBlock):
     """
@@ -113,7 +102,6 @@ def initial_energetic_scorer(block: SlurmBlock):
         int(variable_or(block, threshold_variable, 7)),
         job_cpus(block),
         int(variable_or(block, io_workers_variable, 8)),
-        bool(variable_or(block, not_experimental_variable, True)),
     )
 
     block.extraData["energies_csv"] = energies_csv
@@ -154,7 +142,6 @@ energeticScorerBlock = SlurmBlock(
         chain_map_variable,
         threshold_variable,
         io_workers_variable,
-        not_experimental_variable,
     ],
     outputs=[energies_csv_output],
     category=TCOARSE_CATEGORY,

@@ -10,7 +10,6 @@
 export type TCoaRseSettings = {
   af3_dir: string;
   chain_map: string;
-  not_experimental: boolean;
   energy_threshold: number;
   io_workers: number;
   chunk_size: number;

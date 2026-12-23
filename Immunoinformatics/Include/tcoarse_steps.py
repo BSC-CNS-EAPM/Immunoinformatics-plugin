@@ -199,23 +199,17 @@ def contact_maps_command(
     cm_dir: str,
     chain_map: str,
     workers: int,
-    not_experimental: bool,
 ) -> str:
     """
     Compute the contact maps of every model.
     """
-    command = (
+    return (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'contact_maps.py'))}"
         f" -pdb {pdb_dir}"
         f" -out {cm_dir}"
         f" -cm {shlex.quote(str(chain_map))}"
         f" -workers {workers}"
     )
-
-    if not_experimental:
-        command += " -notexp"
-
-    return command
 
 
 def pydock_command(
@@ -283,33 +277,30 @@ def pairwise_dockq_command(
     )
 
 
-def scorer_chain_map(chain_map: str) -> str:
+def checked_chain_map(chain_map: str) -> str:
     """
-    Turn a contact-maps chain mapping into the one the energetic scorer wants.
+    Return the chain map unchanged, once it is known to name five chains.
 
-    The two scripts read the same five chains in a different order, and each
-    one defaults to its own spelling of the same structure:
+    Both contact_maps.py and energetic_scorer.py read the map as
+    tcra:tcrb:peptide:mhc:b2m, assigning cm[3] to the MHC and cm[4] to the
+    B2M, so the same string serves both. The help text of energetic_scorer.py
+    advertises the reverse order; following it swaps the MHC with the B2M and
+    silently zeroes every TCR-MHC and peptide-MHC contact, so the code is what
+    this follows.
 
-        contact_maps.py     tcra:tcrb:peptide:b2m:mhc   (default D:E:C:B:A)
-        energetic_scorer.py tcra:tcrb:peptide:mhc:b2m   (default D:E:C:A:B)
-
-    The Nextflow pipeline never passed either flag, so both scripts fell back
-    to their own default and the difference stayed invisible. Anything that
-    configures the two together has to convert between them: handing the
-    scorer a contact-maps mapping swaps the MHC with the B2M, and every
-    TCR-MHC and peptide-MHC contact it looks for is then on a chain that holds
-    something else, which zeroes those features for every model.
+    A shorter map would not fail either script outright -- it would raise an
+    IndexError deep in a worker, or quietly score the wrong chains -- so the
+    length is checked before the job is submitted.
     """
     chains = str(chain_map).split(":")
 
     if len(chains) != 5:
         raise Exception(
-            f"The chain map must have five chains (tcra:tcrb:peptide:b2m:mhc), "
-            f"got '{chain_map}'."
+            f"The chain map must have five chains "
+            f"(tcra:tcrb:peptide:mhc:b2m), got '{chain_map}'."
         )
 
-    # Only the last two move
-    return ":".join(chains[:3] + [chains[4], chains[3]])
+    return str(chain_map)
 
 
 def energetic_scorer_command(
@@ -321,12 +312,11 @@ def energetic_scorer_command(
     threshold: int,
     workers: int,
     io_workers: int,
-    not_experimental: bool,
 ) -> str:
     """
     Score the contacts of every model with the statistical potentials.
     """
-    command = (
+    return (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'energetic_scorer.py'))}"
         f" -pdb {pdb_dir}"
         f" -cmd {cm_dir}"
@@ -337,11 +327,6 @@ def energetic_scorer_command(
         f" -w {workers}"
         f" -io {int(io_workers)}"
     )
-
-    if not_experimental:
-        command += " -notexp"
-
-    return command
 
 
 def merge_energies_command(
