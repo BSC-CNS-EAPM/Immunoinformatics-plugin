@@ -215,16 +215,15 @@ def af3_training_pdbs(block: PluginBlock) -> str:
 
 
 def pydock_sif(block: PluginBlock) -> str:
-    """Path to the pyDock singularity image."""
-    sif = _config(block, tcoarse_pydock_sif_variable)
+    """
+    Path to the pyDock singularity image.
 
-    if not sif:
-        raise Exception(
-            "The pyDock Singularity image is not configured. "
-            "Set it in Settings > Plugins > Immunoinformatics > TCoaRse."
-        )
-
-    return sif
+    TCoaRse ships one at pydock/pydock.sif, so a checkout already has it and
+    the setting only exists for an installation that keeps the image elsewhere
+    -- a shared one, or a newer build. Making it mandatory was a setup step
+    that only existed to be forgotten.
+    """
+    return _resolve(block, tcoarse_pydock_sif_variable, "pydock", "pydock.sif")
 
 
 # ==========================#

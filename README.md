@@ -11,10 +11,19 @@ plain PDB files. It is a Horus port of
 process, the same scripts and the same outputs, plus the **TCoaRse** flow preset
 with the whole pipeline wired.
 
-The **TCoaRse** block runs all of it as one job and is the usual way in; the
-individual blocks are there to rerun or reuse a single step. What the pipeline
-does is documented in the TCoaRse repository; the blocks, the configuration and
-the flow are documented in **[docs/TCoaRse.md](docs/TCoaRse.md)**.
+There are two ways to use it, for two different audiences:
+
+- **The individual blocks**, wired into a flow. Each step is its own block, so
+  a step can be rerun, swapped or fed from somewhere else, and the
+  intermediates are all on the canvas. This is what the plugin is for.
+- **The all-in-one TCoaRse block**, which runs every step as a single job from
+  one setup page. This is the web-server shape: the user fills in the inputs
+  and gets the predictions back, with nothing to wire. It exists for a hosted
+  Horus where that is the only sensible interface.
+
+What the pipeline does is documented in the TCoaRse repository; the blocks, the
+configuration and the flow are documented in
+**[docs/TCoaRse.md](docs/TCoaRse.md)**.
 
 Quick start:
 
@@ -32,9 +41,18 @@ Quick start:
    environment to point at instead.
 2. *Settings > Plugins > Immunoinformatics > TCoaRse*: set the TCoaRse
    installation folder and the python executable of that environment.
-3. Drop in a **TCoaRse** block, open its setup page, point it at the folder of
-   predictions and run. Or open the **TCoaRse** flow preset to drive the steps
-   one by one.
+3. Drop in a **Check Setup** block and run it: it reports which of those paths
+   the machine running the jobs can actually see, before anything is queued.
+4. Open the **TCoaRse** flow preset and run it, or drop in a single **TCoaRse**
+   block and drive the whole pipeline from its setup page.
+
+### Running somewhere other than MareNostrum
+
+The job settings are plain SLURM: *Partition* is free text, and *QoS*,
+*Account* and *Walltime* are there for clusters that want them separately.
+A cluster the plugin does not recognise gets a plain `sbatch` job array rather
+than being refused, so only the paths in the configuration are machine-specific.
+This has not been run against a non-BSC cluster yet.
 
 ### Tests
 

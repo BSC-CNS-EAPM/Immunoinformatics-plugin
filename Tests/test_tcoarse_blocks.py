@@ -182,6 +182,7 @@ MODULES = {
     name: importlib.import_module(f"Blocks.TCoaRse.{name}")
     for name in [
         "AF3Outputs",
+        "CheckSetup",
         "QualityMetrics",
         "QualityTier",
         "CopyModels",
@@ -1458,6 +1459,176 @@ def test_pipeline_uploads_only_the_pydock_config():
 
     assert block.uploads == ["pydock_config.yaml"]
     assert af3_dir not in block.uploads
+
+
+# ==========================#
+
+# ==========================#
+# Running somewhere other than BSC
+# ==========================#
+def test_the_pydock_image_falls_back_to_the_one_in_the_checkout():
+    """
+    TCoaRse ships pydock/pydock.sif. Someone who cloned the repository already
+    has the image, so making them paste its path is a setup step that exists
+    only to be forgotten.
+    """
+    import tcoarse_utils  # type: ignore
+
+    config = base_config()
+    del config["tcoarse_pydock_sif"]
+
+    block = FakeBlock(config=config)
+
+    assert tcoarse_utils.pydock_sif(block) == os.path.join(
+        TCOARSE_ROOT, "pydock", "pydock.sif"
+    )
+
+    # An explicit setting still wins
+    block = FakeBlock(config=base_config())
+    assert tcoarse_utils.pydock_sif(block) == "/opt/pydock/pydock.sif"
+
+
+def test_the_partition_is_not_restricted_to_the_bsc_queues():
+    """
+    The queue names differ on every cluster. A closed list of MareNostrum's is
+    what stops this plugin being installed anywhere else.
+    """
+    assert slurm_utils.partitionVariable.allowedValues in (None, [])
+
+    ids = [variable.id for variable in slurm_utils.BSC_JOB_VARIABLES]
+    assert "account" in ids
+    assert "qos" in ids
+
+
+def test_an_unknown_cluster_gets_a_plain_sbatch_array():
+    """
+    Every branch of the launcher names a BSC machine, and anything else was
+    refused outright. A SLURM cluster it has never heard of gets a generic job
+    array instead.
+    """
+    directory = tempfile.mkdtemp()
+    cwd = os.getcwd()
+
+    try:
+        os.chdir(directory)
+
+        slurm_utils.writeGenericSlurmScript(
+            ["echo one", "echo two", "echo three"],
+            script_name="calculation_script.sh",
+            job_name="my_run",
+            partition="compute",
+            qos="normal",
+            account="proj123",
+            ntasks=2,
+            cpus_per_task=4,
+            gpus=1,
+            time="12:00:00",
+            modules=["singularity"],
+            conda_env="/envs/tcoarse",
+            exports=["TCOARSE_HOME=/opt/tcoarse"],
+        )
+
+        with open("calculation_script.sh", encoding="utf-8") as handle:
+            script = handle.read()
+    finally:
+        os.chdir(cwd)
+        shutil.rmtree(directory, ignore_errors=True)
+
+    assert script.startswith("#!/bin/bash")
+    assert "#SBATCH --job-name=my_run" in script
+    assert "#SBATCH --partition=compute" in script
+    assert "#SBATCH --qos=normal" in script
+    assert "#SBATCH --account=proj123" in script
+    assert "#SBATCH --time=12:00:00" in script
+    assert "#SBATCH --ntasks=2" in script
+    assert "#SBATCH --cpus-per-task=4" in script
+    assert "#SBATCH --gres=gpu:1" in script
+
+    # One array task per job, numbered from 1 as the body expects
+    assert "#SBATCH --array=1-3" in script
+    for index, job in enumerate(("echo one", "echo two", "echo three"), start=1):
+        assert f'"$SLURM_ARRAY_TASK_ID" = "{index}"' in script
+        assert job in script
+
+    assert "module load singularity" in script
+    assert "export TCOARSE_HOME=/opt/tcoarse" in script
+    assert "/envs/tcoarse" in script
+
+
+def test_the_generic_script_leaves_out_what_was_not_asked_for():
+    """
+    A directive with an empty value is a job that will not queue, so anything
+    unset is left out rather than written blank.
+    """
+    directory = tempfile.mkdtemp()
+    cwd = os.getcwd()
+
+    try:
+        os.chdir(directory)
+        slurm_utils.writeGenericSlurmScript(
+            ["echo one"],
+            script_name="calculation_script.sh",
+            job_name="my_run",
+            partition="compute",
+        )
+
+        with open("calculation_script.sh", encoding="utf-8") as handle:
+            script = handle.read()
+    finally:
+        os.chdir(cwd)
+        shutil.rmtree(directory, ignore_errors=True)
+
+    for absent in ("--qos", "--account", "--gres", "--cpus-per-task", "module load"):
+        assert absent not in script, absent
+
+    assert "#SBATCH --partition=compute" in script
+    assert "#SBATCH --array=1-1" in script
+
+
+def test_the_setup_check_reports_every_path_it_looked_at():
+    """
+    On a new machine the first failure is almost always a path: a missing
+    checkout, the wrong python, no pyDock image. Learning that from one failed
+    job -- after the upload, the queue and the traceback -- is the slowest way
+    to find out.
+    """
+    module = block_module("CheckSetup")
+
+    # The remote reports the python missing and everything else present
+    block = FakeBlock(
+        config=base_config(),
+        declared=["report"],
+        responses={"/opt/envs/tcoarse/bin/python": "MISSING"},
+    )
+
+    try:
+        module.check_setup(block)
+    except Exception as error:
+        message = str(error)
+    else:
+        message = ""
+
+    assert "/opt/envs/tcoarse/bin/python" in message, message
+
+
+def test_the_setup_check_writes_a_report_when_everything_is_in_place():
+    """
+    A clean check leaves something behind, so the flow has an answer to show
+    rather than only a green block.
+    """
+    module = block_module("CheckSetup")
+    block = FakeBlock(config=base_config(), declared=["report"])
+
+    module.check_setup(block)
+
+    report = block.outputs["report"]
+    assert os.path.exists(report)
+
+    with open(report, encoding="utf-8") as handle:
+        written = handle.read()
+
+    assert TCOARSE_ROOT in written
+    assert "/opt/envs/tcoarse/bin/python" in written
 
 
 # ==========================#

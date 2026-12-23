@@ -56,6 +56,10 @@ def create_plugin():
 
     immunoPlugin.addBlock(af3OutputsBlock)
 
+    from Blocks.TCoaRse.CheckSetup import checkSetupBlock  # type: ignore
+
+    immunoPlugin.addBlock(checkSetupBlock)
+
     from Blocks.TCoaRse.QualityMetrics import qualityMetricsBlock  # type: ignore
 
     immunoPlugin.addBlock(qualityMetricsBlock)

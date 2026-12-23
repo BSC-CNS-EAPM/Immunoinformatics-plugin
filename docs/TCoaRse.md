@@ -20,7 +20,7 @@ Horus.
 |---|---|---|
 | A TCoaRse checkout | holds `scripts/`, `src/`, `pydock/`, `pretrained_models/`, `data/` | on the machine that runs the jobs |
 | A python environment with the TCoaRse dependencies | torch, transformers, DockQ, tcrdist, anarci, h5py, Levenshtein, joblib… | **not** installed by the plugin |
-| The pyDock Singularity image | only for the *pyDock Energies* block | e.g. `pydock3_cythonize_20260622.sif` |
+| The pyDock Singularity image | only for the *pyDock Energies* block | ships as `pydock/pydock.sif` in the checkout; the setting overrides it |
 | A folder of AlphaFold3 outputs | the input of the pipeline | one subfolder per complex |
 | A GPU | only for *ESMC Embeddings* with `device = cuda` | CPU works, slower |
 
@@ -123,11 +123,14 @@ MareNostrum; an absolute interpreter works everywhere, including local runs.
 
 ### 3.2 Per-block job settings
 
-Each block carries the shared BSC Slurm variables:
+Each block carries the shared Slurm variables:
 
 | Variable | Meaning |
 |---|---|
-| **Partition** | `gp_bscls`, `gp_debug`, `acc_bscls`, `acc_debug`, … |
+| **Partition** | Free text. On MareNostrum this is the QoS (`gp_bscls`, `gp_debug`, `acc_bscls`, `acc_debug`); elsewhere the SLURM partition |
+| **QoS** | Optional, for a cluster that wants it apart from the partition. Empty on MareNostrum |
+| **Account** | Optional `--account`. Empty uses your user's default; on MareNostrum, `bsc72` |
+| **Walltime** | Optional `HH:MM:SS`. Empty lets the cluster apply its default, which on MareNostrum is the queue's cap |
 | **CPUs** | tasks requested; running locally, how many jobs run in parallel |
 | **CPUs per task** | CPUs of the task — **this is what sets `--workers`** in the scripts |
 | **GPUs** | *ESMC Embeddings* only: `--gres gpu:N`, needs an `acc_*` partition |
@@ -141,6 +144,14 @@ script's own default.
 
 Select the remote per block with the usual Horus block remote selector; `Local`
 runs everything on the machine hosting Horus.
+
+**On a cluster other than MareNostrum.** The launcher recognises the BSC
+machines by hostname and builds their jobs through `bsc_calculations`, which
+carries each machine's conventions. Any other host gets a plain `sbatch` job
+array built from the settings above — one array task per job, dispatching on
+`SLURM_ARRAY_TASK_ID`. Only the paths in the configuration are then
+machine-specific, and *Check Setup* reports which of them the machine can see.
+This path has not yet been run against a non-BSC cluster.
 
 ---
 
@@ -275,6 +286,20 @@ machine that will run the jobs and passes it downstream.
 - **Variables** — *AF3 outputs folder*
 - **Outputs** — *AF3 outputs* (folder)
 - Not a job: it only runs `ls` over the selected folder on the remote.
+
+### Check Setup · `tcoarse_check_setup`
+
+Looks for the TCoaRse checkout, the python and every model file on the machine
+that runs the jobs, and reports what it found. Nothing is queued and nothing is
+uploaded, so it is cheap to run first on a machine the plugin has not been used
+on before.
+
+- **Inputs** — none
+- **Outputs** — *Setup report* → `tcoarse_setup.txt`
+- Fails only when the checkout, the python or the scripts are missing: those
+  stop everything. A missing classifier, potential or pyDock image is reported
+  against the step that needs it, since a run that does not use that step is
+  unaffected.
 
 ### Quality Metrics · `tcoarse_quality_metrics`
 
