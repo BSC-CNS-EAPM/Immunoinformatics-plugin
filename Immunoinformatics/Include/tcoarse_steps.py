@@ -148,6 +148,7 @@ def quality_metrics_command(
     seed_workers: int,
     fast: bool,
     verbose: bool,
+    staging_dir: str = AF3_STAGING_DIR,
 ) -> str:
     """
     Compute the quality metrics of every AF3 model.
@@ -164,7 +165,7 @@ def quality_metrics_command(
         f" --pdockq-script {shlex.quote(os.path.join(src, 'pdockq.py'))}"
         f" --pdockq2-script {shlex.quote(os.path.join(src, 'pdockq2_pae.py'))}"
         f" --ipsae-script {shlex.quote(os.path.join(src, 'ipsae.py'))}"
-        f" --staging-dir {AF3_STAGING_DIR}"
+        f" --staging-dir {staging_dir}"
     )
 
     if fast:
@@ -200,7 +201,11 @@ def quality_tier_command(
 
 
 def copy_models_command(
-    block: PluginBlock, af3_dir: str, pdb_dir: str, workers: int
+    block: PluginBlock,
+    af3_dir: str,
+    pdb_dir: str,
+    workers: int,
+    staging_dir: str = AF3_STAGING_DIR,
 ) -> str:
     """
     Convert the AF3 predictions into merged PDB files.
@@ -210,7 +215,7 @@ def copy_models_command(
         f" {shlex.quote(af3_dir)}"
         f" {pdb_dir}"
         f" --workers {workers}"
-        f" --staging-dir {AF3_STAGING_DIR}"
+        f" --staging-dir {staging_dir}"
     )
 
 

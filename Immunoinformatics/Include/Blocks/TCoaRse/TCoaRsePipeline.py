@@ -42,6 +42,7 @@ from HorusAPI import (
 )
 
 from tcoarse_steps import (  # type: ignore
+    AF3_STAGING_DIR,
     quality_metrics_command,
     quality_tier_command,
     similarities_command,
@@ -115,6 +116,13 @@ af3_dir_variable = PluginVariable(
 # ==========================#
 # Outputs
 # ==========================#
+final_dir_output = PluginVariable(
+    id="final_dir",
+    name="Results folder",
+    description="Folder with every deliverable of the run.",
+    type=VariableTypes.FOLDER,
+)
+
 predictions_output = PluginVariable(
     id="predictions",
     name="TCoaRse predictions",
@@ -176,6 +184,49 @@ pdb_dir_output = PluginVariable(
 # ==========================#
 # Other variables
 # ==========================#
+outdir_variable = PluginVariable(
+    id="outdir",
+    name="Results folder",
+    description=(
+        "Where the deliverables go, inside the flow folder: the predictions "
+        "table and one CSV per analysis that ran."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="final_results",
+)
+
+results_dir_variable = PluginVariable(
+    id="results_dir",
+    name="Intermediates folder",
+    description=(
+        "Where the intermediates go, inside the flow folder: the PDBs, the "
+        "contact maps, the energies and the staged AlphaFold Server models. "
+        "Nothing downstream reads them once the run has finished."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="results",
+)
+
+clean_results_variable = PluginVariable(
+    id="clean_results",
+    name="Delete the intermediates",
+    description=(
+        "Remove the intermediates folder once the deliverables are written. "
+        "Keep it off while a run is still being debugged: it is what a failed "
+        "step leaves behind."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
+open_results_variable = PluginVariable(
+    id="open_results",
+    name="Show results",
+    description="Open the predictions table when the run finishes.",
+    type=VariableTypes.BOOLEAN,
+    defaultValue=True,
+)
+
 seq_model_variable = PluginVariable(
     id="seq_model",
     name="Sequence classifier",
@@ -568,23 +619,38 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     cpus = job_cpus(block)
 
-    # Every intermediate of the run, kept so a failure can be picked apart
-    pdb_dir = f"{prefix}_pdb"
-    metadata_csv = f"{prefix}_metadata.csv"
-    cm_dir = f"{prefix}_cm"
-    pydock_tar = f"{prefix}_pydock_ene.tar"
-    dockq_csv = f"{prefix}_pairwise_dockq.csv"
-    energies_csv = f"{prefix}_tcoarse_energies.csv"
-    merged_csv = f"{prefix}_tcoarse_pydock_energies.csv"
-    embeddings_h5 = f"{prefix}_embeddings.h5"
-    metrics_csv = f"{prefix}_metrics.csv"
-    quality_csv = f"{prefix}_quality.csv"
-    sim_seq_csv = "sim_seq.csv"
-    sim_str_csv = "sim_str.csv"
-    str_predictions = f"{prefix}_tcoarse_predictions.csv"
-    seq_predictions = f"{prefix}_esmc_predictions.csv"
-    bi_predictions = f"{prefix}_bimodal_predictions.csv"
-    predictions = os.path.join(FINAL_OUTPUT_DIR, "tcoarse_predictions.csv")
+    # The deliverables, and the intermediates that may be thrown away (R8).
+    # Both are relative to the run folder, which is what gets downloaded.
+    outdir = str(_setting(block, "outdir", outdir_variable, FINAL_OUTPUT_DIR))
+    results_dir = str(_setting(block, "results_dir", results_dir_variable, "results"))
+
+    def intermediate(name: str) -> str:
+        """
+        An intermediate of the run, under the folder that can be deleted.
+        """
+        return os.path.join(results_dir, name)
+
+    pdb_dir = intermediate(f"{prefix}_pdb")
+    metadata_csv = intermediate(f"{prefix}_metadata.csv")
+    cm_dir = intermediate(f"{prefix}_cm")
+    pydock_tar = intermediate(f"{prefix}_pydock_ene.tar")
+    dockq_csv = intermediate(f"{prefix}_pairwise_dockq.csv")
+    energies_csv = intermediate(f"{prefix}_tcoarse_energies.csv")
+    merged_csv = intermediate(f"{prefix}_tcoarse_pydock_energies.csv")
+    embeddings_h5 = intermediate(f"{prefix}_embeddings.h5")
+    metrics_csv = intermediate(f"{prefix}_metrics.csv")
+    quality_csv = intermediate(f"{prefix}_quality.csv")
+    sim_seq_csv = intermediate("sim_seq.csv")
+    sim_str_csv = intermediate("sim_str.csv")
+    str_predictions = intermediate(f"{prefix}_tcoarse_predictions.csv")
+    seq_predictions = intermediate(f"{prefix}_esmc_predictions.csv")
+    bi_predictions = intermediate(f"{prefix}_bimodal_predictions.csv")
+    staging_dir = intermediate(AF3_STAGING_DIR)
+
+    predictions = os.path.join(outdir, "tcoarse_predictions.csv")
+
+    # Not an intermediate: it is the record of what ran, and it is what there
+    # is to read when a step failed and the intermediates were cleaned
     status_file = f"{prefix}_pipeline_status.tsv"
 
     # What the job needs sent with it. The AF3 folder is deliberately not in
@@ -616,7 +682,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     steps = [
         ("Copy Models", copy_models_command(
-            block, af3_dir, pdb_dir, job_cpus(block, 4)
+            block, af3_dir, pdb_dir, job_cpus(block, 4), staging_dir
         )),
         ("Structure Metadata", structure_metadata_command(
             block, pdb_dir, metadata_csv
@@ -643,6 +709,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
                 4,
                 False,
                 False,
+                staging_dir,
             )),
             ("Quality Tier", quality_tier_command(
                 block, metrics_csv, quality_csv, quality_model(block)
@@ -740,7 +807,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     steps.append(("Final Output", final_output_command(
         block,
         metadata_csv,
-        FINAL_OUTPUT_DIR,
+        outdir,
         str_predictions if "str" in models else None,
         seq_predictions if "seq" in models else None,
         bi_predictions if "bi" in models else None,
@@ -755,13 +822,24 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     total = len(steps)
 
+    clean = bool(_setting(block, "clean_results", clean_results_variable, False))
+
     command = "\n".join(
-        ["set -e", f"rm -f {status_file}"]
+        [
+            "set -e",
+            f"rm -f {status_file}",
+            f"mkdir -p {results_dir}",
+        ]
         + [
             _step(number, total, name, body, status_file)
             for number, (name, body) in enumerate(steps, start=1)
         ]
         + [f'echo ""', f'echo "The TCoaRse pipeline finished the {total} steps"']
+        # Only once the deliverables are written, and never before
+        + ([
+            f'echo "Removing the intermediates in {results_dir}"',
+            f"rm -rf {results_dir}",
+        ] if clean else [])
     )
 
     block.extraData.update(
@@ -775,7 +853,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             "merged_csv": merged_csv,
             "embeddings_h5": embeddings_h5,
             "predictions": predictions,
-            "final_dir": FINAL_OUTPUT_DIR,
+            "final_dir": outdir,
             "status_file": status_file,
         }
     )
@@ -802,6 +880,9 @@ def final_tcoarse_pipeline(block: SlurmBlock):
     print(f"Predictions written to '{predictions}'")
 
     block.setOutput(predictions_output.id, predictions)
+
+    if final_dir_output.id in block.outputs:
+        block.setOutput(final_dir_output.id, data["final_dir"])
 
     # The rest are published when they are there. A step that was reached is
     # worth handing downstream even if a later one failed.
@@ -830,7 +911,8 @@ def final_tcoarse_pipeline(block: SlurmBlock):
         else:
             print(f"Note: '{path}' was not produced, leaving '{variable.name}' unset.")
 
-    show_results(block, predictions, "TCoaRse predictions")
+    if _setting(block, "open_results", open_results_variable, True):
+        show_results(block, predictions, "TCoaRse predictions")
 
 
 tcoarsePipelineBlock = SlurmBlock(
@@ -852,6 +934,7 @@ tcoarsePipelineBlock = SlurmBlock(
     variables=BSC_JOB_VARIABLES + [setup_tcoarse_variable],
     outputs=[
         predictions_output,
+        final_dir_output,
         # merged_csv_output,
         # dockq_csv_output,
         # metadata_csv_output,

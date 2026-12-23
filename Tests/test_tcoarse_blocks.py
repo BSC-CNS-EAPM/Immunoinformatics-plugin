@@ -976,7 +976,7 @@ def _pipeline_block(variables=None, responses=None, setup=None):
         inputs={"af3_dir": touch("af3_outputs", directory=True)},
         variables=variables or {},
         config=base_config(),
-        declared=["predictions"],
+        declared=["predictions", "final_dir"],
         responses=responses,
     )
     block.variables["setup_tcoarse"] = {
@@ -1313,6 +1313,68 @@ def test_the_default_threshold_needs_no_potential():
     module.initial_tcoarse_pipeline(block)
 
     assert "-t 7" in block.command
+
+
+
+def test_the_final_output_goes_to_the_outdir():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block()
+
+    module.initial_tcoarse_pipeline(block)
+
+    assert "-o final_results" in block.command
+
+
+def test_the_intermediates_go_under_the_results_dir():
+    """
+    R8: the intermediates are the deletable half, so they have to sit
+    somewhere that deleting is one command rather than a list of names.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block()
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "mkdir -p results" in command
+    assert f"results/{BASENAME}_pdb" in command
+    assert f"results/{BASENAME}_metadata.csv" in command
+    # The staging folder is an intermediate as well, and not a small one
+    assert "--staging-dir results/af3_staging" in command
+
+
+def test_the_predictions_output_is_the_exported_table():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(setup={"open_results": False})
+
+    module.initial_tcoarse_pipeline(block)
+
+    os.makedirs("final_results", exist_ok=True)
+    touch(os.path.join("final_results", "tcoarse_predictions.csv"))
+    module.final_tcoarse_pipeline(block)
+
+    assert block.outputs["predictions"].endswith(
+        os.path.join("final_results", "tcoarse_predictions.csv")
+    )
+    assert block.outputs["final_dir"].endswith("final_results")
+
+
+def test_the_intermediates_are_removed_last_and_only_on_request():
+    module = block_module("TCoaRsePipeline")
+
+    block = _pipeline_block()
+    module.initial_tcoarse_pipeline(block)
+    # pyDock clears its own scratch folders, which is not this
+    assert "rm -rf results" not in block.command
+
+    block = _pipeline_block(setup={"clean_results": True})
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    # After the deliverables are written, never before
+    assert command.index("generate_final_output.py") < command.index(
+        "rm -rf results"
+    )
 
 
 def test_pipeline_passes_one_chain_map_to_both_scripts():

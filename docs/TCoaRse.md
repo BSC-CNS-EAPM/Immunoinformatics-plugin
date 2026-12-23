@@ -461,7 +461,34 @@ With *Show results* enabled, the predictor blocks load their CSV into the
 plugin's results page (the same table view the PredIG blocks use), so you can
 sort and filter the predictions without leaving Horus.
 
-All files land in the flow folder, prefixed with the flow name:
+### The all-in-one block
+
+A pipeline run separates the two halves, as `inference.nf` does with `--outdir`
+and `--results_dir`:
+
+```
+<flow folder>/
+├── final_results/                     <- the deliverables
+│   ├── tcoarse_predictions.csv        <- one row per TCR, a score per model
+│   ├── metadata.csv
+│   ├── model_quality_metrics.csv      <- with the quality assessment
+│   ├── replica_consensus_analysis.csv <- with the replica consensus
+│   ├── af3_similarity_analysis_*.csv  <- with the similarity analysis
+│   └── pydock_energies.csv
+├── results/                           <- the intermediates, deletable
+│   ├── <name>_pdb/, <name>_cm/, <name>_embeddings.h5, …
+│   └── af3_staging/                   <- converted AlphaFold Server models
+└── <name>_pipeline_status.tsv         <- which steps completed
+```
+
+*Delete the intermediates* removes `results/` once the deliverables are written,
+never before, and never on a failed step — which is exactly when you want what it
+holds. The status file stays either way, so a cleaned run still says how far it
+got.
+
+### The standalone blocks
+
+Each writes into the flow folder, prefixed with the flow name:
 
 | File | Produced by |
 |---|---|
