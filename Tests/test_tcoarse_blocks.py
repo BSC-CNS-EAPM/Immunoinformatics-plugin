@@ -31,7 +31,10 @@ sys.path.insert(0, HORUS_DIR)
 sys.path.insert(0, INCLUDE_DIR)
 
 TCOARSE_ROOT = "/opt/tcoarse"
-BASENAME = "tcoarse_test"   # the FakeFlow name: outputs are named after the flow
+BASENAME = "tcoarse_test"
+# What the confidence-file check finds when the input really is an
+# AlphaFold run, as `find -print -quit` prints it.
+CONFIDENCE_HIT = "/opt/af3/tcr_17/seed-1_sample-0/tcr_17_confidences.json\n"   # the FakeFlow name: outputs are named after the flow
 
 
 # ==========================#
@@ -46,8 +49,11 @@ class FakeRemote:
     name = "Local"
     host = "localhost"
 
-    def __init__(self):
+    def __init__(self, responses=None):
         self.commands = []
+        # Substring -> what the remote answers, for a check whose result the
+        # block branches on.
+        self.responses = dict(responses or {})
 
     @property
     def workDir(self):
@@ -55,6 +61,10 @@ class FakeRemote:
 
     def command(self, command, timeout=None, **kwargs):
         self.commands.append(command)
+
+        for pattern, reply in self.responses.items():
+            if pattern in command:
+                return reply
 
         if "| wc -l" in command:
             return "3\n"
@@ -79,7 +89,10 @@ class FakeBlock:
     Minimal stand-in for a PluginBlock / SlurmBlock inside an action.
     """
 
-    def __init__(self, inputs=None, variables=None, config=None, declared=None):
+    def __init__(
+        self, inputs=None, variables=None, config=None, declared=None,
+        responses=None,
+    ):
         self.inputs = inputs or {}
         self.variables = dict(BSC_DEFAULTS)
         self.variables.update(variables or {})
@@ -91,7 +104,7 @@ class FakeBlock:
         # rest and `outputs` still lists every declared id.
         self._declared = list(declared) if declared is not None else None
         self._outputValues = {}
-        self.remote = FakeRemote()
+        self.remote = FakeRemote(responses)
         self.flow = FakeFlow()
         self.pluginDir = REPO_ROOT
 
@@ -948,7 +961,7 @@ def test_pipeline_publishes_only_the_declared_outputs():
 
 
 
-def _pipeline_block(variables=None):
+def _pipeline_block(variables=None, responses=None):
     """
     The all-in-one block, with the terms accepted so it reaches its command.
     """
@@ -957,6 +970,7 @@ def _pipeline_block(variables=None):
         variables=variables or {},
         config=base_config(),
         declared=["predictions"],
+        responses=responses,
     )
     block.variables["setup_tcoarse"] = {
         "accepted_non_commercial": True,
@@ -1077,9 +1091,98 @@ def test_the_pipeline_counts_the_steps_it_runs():
     module.initial_tcoarse_pipeline(block)
     many = block.command
 
-    # Pairwise DockQ still runs unconditionally, hence six and not five
-    assert "[6/6] Final Output" in few
-    assert "[12/12] Final Output" in many
+    assert "[5/5] Final Output" in few
+    assert "[11/11] Final Output" in many
+
+
+
+def test_the_three_analyses_are_off_by_default():
+    """
+    --quality, --similarity and --consensus all default to false, so a plain
+    run computes no metrics, no similarities and no pairwise DockQ.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block()
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    for script in ("process_folder.py", "quality_tier.py",
+                   "similarities_af3.py", "pw_sim.py"):
+        assert script not in command, script
+
+    # ... and nothing is handed to the final step either
+    assert "-qm " not in command
+    assert "-sim_seq" not in command
+    assert "-pw " not in command
+    assert "-metric" not in command
+
+
+def test_the_quality_analysis_runs_both_of_its_steps():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(
+        {"quality": True},
+        responses={"confidences": CONFIDENCE_HIT},
+    )
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "process_folder.py" in command
+    assert "quality_tier.py" in command
+    # The tier table is what inference.nf hands to -qm, not the raw metrics
+    assert "-qm " in command
+    assert "_quality.csv" in command
+    # ... and only then is a metric asked for
+    assert "-metric ipsae_d0chn" in command
+
+
+def test_the_similarity_and_consensus_analyses_are_independent():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block({"similarity": True, "consensus": True})
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "similarities_af3.py" in command
+    assert "pw_sim.py" in command
+    assert "-sim_seq" in command
+    assert "-sim_str" in command
+    assert "-pw " in command
+
+    # Neither of them pulls in the quality steps
+    assert "process_folder.py" not in command
+    assert "-metric" not in command
+
+
+def test_quality_without_confidence_files_is_refused():
+    """
+    inference.nf refuses --quality without --af3_dir, because the metrics come
+    from the AlphaFold confidence files. A plain PDB folder has none, so the
+    check is for the files rather than for a format the plugin does not ask for.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block({"quality": True})  # the remote finds nothing
+
+    try:
+        module.initial_tcoarse_pipeline(block)
+    except Exception as error:
+        assert "confidence" in str(error).lower()
+    else:
+        raise AssertionError("Quality without confidence files was not refused")
+
+
+def test_the_confidence_check_only_runs_for_quality():
+    """
+    It is a remote command on the input folder, so it is not worth paying for
+    when the analysis is off.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block()
+
+    module.initial_tcoarse_pipeline(block)
+
+    assert not [c for c in block.remote.commands if "confidences" in c]
 
 
 def test_pipeline_passes_one_chain_map_to_both_scripts():

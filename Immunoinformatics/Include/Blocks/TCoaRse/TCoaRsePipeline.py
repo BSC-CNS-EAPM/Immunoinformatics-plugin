@@ -26,6 +26,7 @@ completes, so a failed run shows exactly how far it got.
 """
 
 import os
+import shlex
 import typing
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
@@ -38,6 +39,9 @@ from HorusAPI import (
 )
 
 from tcoarse_steps import (  # type: ignore
+    quality_metrics_command,
+    quality_tier_command,
+    similarities_command,
     FINAL_OUTPUT_DIR,
     embeddings_command,
     final_output_command,
@@ -68,6 +72,7 @@ from tcoarse_utils import (  # type: ignore
     show_results,
     bi_model,
     esmc_weights,
+    quality_model,
     seq_model,
     str_model,
     tcoarse_root,
@@ -168,6 +173,52 @@ pdb_dir_output = PluginVariable(
 # ==========================#
 # Other variables
 # ==========================#
+quality_variable = PluginVariable(
+    id="quality",
+    name="Structural quality assessment",
+    description=(
+        "Score every model with pDockQ, pDockQ2, ipSAE and the PAE based "
+        "metrics, and assign it a quality tier. Needs the AlphaFold confidence "
+        "files, so it cannot run on a plain folder of PDB files."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
+quality_metric_variable = PluginVariable(
+    id="quality_metric",
+    name="Quality metric",
+    description=(
+        "The column of the quality table to combine the scores with, taking "
+        "each TCR's best model."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="ipsae_d0chn",
+)
+
+similarity_variable = PluginVariable(
+    id="similarity",
+    name="Similarity to the training complexes",
+    description=(
+        "Compare every model with the AF3 TCR-pMHC complexes the predictors "
+        "were trained on, in sequence (TCRdist, Smith-Waterman, Levenshtein) "
+        "and in structure (DockQ)."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
+consensus_variable = PluginVariable(
+    id="consensus",
+    name="Replica consensus",
+    description=(
+        "Compare the models of each TCR with one another, to see how much the "
+        "replicas agree."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
 device_variable = PluginVariable(
     id="device",
     name="Embeddings device",
@@ -323,6 +374,34 @@ def _af3_dir(block: SlurmBlock) -> str:
     return str(af3_dir)
 
 
+def _require_confidence_files(block: SlurmBlock, af3_dir: str) -> None:
+    """
+    Refuse the quality analysis when the input carries no confidence files.
+
+    inference.nf states this as "--quality requires --af3_dir": the metrics are
+    read from the AlphaFold confidence JSONs, which a plain folder of PDB files
+    does not have. The plugin takes one folder in any of the three layouts, so
+    it looks for the files themselves -- *_confidences.json from a local run,
+    *_full_data_*.json from an AlphaFold Server download.
+
+    The check runs on the machine that will run the jobs, and only when the
+    analysis was asked for.
+    """
+    found = block.remote.command(
+        f"find {shlex.quote(af3_dir)} -maxdepth 3 "
+        f"\\( -name '*confidences*.json' -o -name '*full_data*.json' \\) "
+        f"-print -quit"
+    )
+
+    if not str(found).strip():
+        raise Exception(
+            f"The structural quality assessment needs the AlphaFold confidence "
+            f"files, and none were found in '{af3_dir}'. A folder of PDB files "
+            f"has none: turn the assessment off, or point the pipeline at the "
+            f"AlphaFold output folder."
+        )
+
+
 def _models(block: SlurmBlock) -> typing.Set[str]:
     """
     The predictors to run, as inference.nf validates them.
@@ -403,6 +482,10 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     energies_csv = f"{prefix}_tcoarse_energies.csv"
     merged_csv = f"{prefix}_tcoarse_pydock_energies.csv"
     embeddings_h5 = f"{prefix}_embeddings.h5"
+    metrics_csv = f"{prefix}_metrics.csv"
+    quality_csv = f"{prefix}_quality.csv"
+    sim_seq_csv = "sim_seq.csv"
+    sim_str_csv = "sim_str.csv"
     str_predictions = f"{prefix}_tcoarse_predictions.csv"
     seq_predictions = f"{prefix}_esmc_predictions.csv"
     bi_predictions = f"{prefix}_bimodal_predictions.csv"
@@ -428,10 +511,43 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
         ("Structure Metadata", structure_metadata_command(
             block, pdb_dir, metadata_csv
         )),
-        ("Pairwise DockQ", pairwise_dockq_command(
-            block, pdb_dir, dockq_csv, job_cpus(block, 8)
-        )),
     ]
+
+    quality = bool(_setting(block, "quality", quality_variable, False))
+    similarity = bool(_setting(block, "similarity", similarity_variable, False))
+    consensus = bool(_setting(block, "consensus", consensus_variable, False))
+
+    # All three analyses are off by default, as in inference.nf
+    if quality:
+        _require_confidence_files(block, af3_dir)
+
+        steps += [
+            ("Quality Metrics", quality_metrics_command(
+                block,
+                af3_dir,
+                metrics_csv,
+                # inference.nf passes neither, leaving the script's own
+                # defaults, which these match
+                70,
+                cpus,
+                4,
+                False,
+                False,
+            )),
+            ("Quality Tier", quality_tier_command(
+                block, metrics_csv, quality_csv, quality_model(block)
+            )),
+        ]
+
+    if similarity:
+        steps.append(("AF3 Similarities", similarities_command(
+            block, metadata_csv, pdb_dir, sim_seq_csv, sim_str_csv, cpus
+        )))
+
+    if consensus:
+        steps.append(("Replica Consensus", pairwise_dockq_command(
+            block, pdb_dir, dockq_csv, job_cpus(block, 8)
+        )))
 
     # The energetic features: the structure predictor reads them, and the
     # bimodal one reads them together with the embeddings
@@ -510,6 +626,12 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
         seq_predictions if "seq" in models else None,
         bi_predictions if "bi" in models else None,
         merged_csv if structural else None,
+        quality_csv if quality else None,
+        dockq_csv if consensus else None,
+        sim_seq_csv if similarity else None,
+        sim_str_csv if similarity else None,
+        str(_setting(block, "quality_metric", quality_metric_variable,
+                     "ipsae_d0chn")) if quality else None,
     )))
 
     total = len(steps)

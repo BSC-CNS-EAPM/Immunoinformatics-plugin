@@ -212,6 +212,21 @@ comma separated, all three by default. What runs follows from it:
 An unknown name is refused before anything is submitted. The preset wires all
 three predictors as separate blocks instead.
 
+Three analyses are **off by default** and each is a switch of its own:
+
+| Setting | What it adds | Needs |
+| --- | --- | --- |
+| *Structural quality assessment* | pDockQ, pDockQ2, ipSAE and the PAE metrics, then a quality tier per model | the AlphaFold confidence files |
+| *Similarity to the training complexes* | TCRdist, Smith-Waterman and Levenshtein in sequence, DockQ in structure | — |
+| *Replica consensus* | pairwise DockQ between the models of each TCR | — |
+
+The quality assessment is the only one with a prerequisite: its metrics come
+from the confidence JSONs, so it cannot run on a plain folder of PDB files.
+The pipeline looks for those files on the machine that will run the jobs and
+refuses the run if there are none, rather than letting the step fail. When it
+is on, the quality table is also what the scores are combined with, through
+*Quality metric* (`ipsae_d0chn` by default).
+
 ### Running the preset
 
 The wired pipeline ships as the **TCoaRse** flow preset. Open it, select the
