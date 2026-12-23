@@ -294,6 +294,18 @@ def pydock_command(
             # it again inside the pipeline script is harmless.
             "set -e",
             f"rm -rf {PYDOCK_OUTPUT_DIR} {PYDOCK_STAGING_DIR}",
+            # worker_chunk.py keeps each complex's results in
+            #   $TMPDIR/pydock_array_${SLURM_JOB_ID:-local}_<chunk>
+            # created with exist_ok=True and never cleaned, then tars whatever
+            # it finds there. Off SLURM the job id is the literal "local", so
+            # every local run shares one folder and each archive carries the
+            # earlier runs' complexes as well as its own. Giving the step a
+            # folder of its own is enough, and keeping it under TMPDIR leaves it
+            # on whatever fast local disk the cluster chose.
+            'TCOARSE_PYDOCK_TMP="${TMPDIR:-/tmp}/tcoarse_pydock_$$"',
+            'rm -rf "$TCOARSE_PYDOCK_TMP"',
+            'mkdir -p "$TCOARSE_PYDOCK_TMP"',
+            'export TMPDIR="$TCOARSE_PYDOCK_TMP"',
             f"{python} {shlex.quote(os.path.join(driver, '01_make_manifest.py'))}"
             f" --config {config}",
             f"{python} {shlex.quote(os.path.join(driver, '02_make_chunks.py'))}"
@@ -321,6 +333,9 @@ def pydock_command(
             f'  tar -xf "$shard" -C {PYDOCK_STAGING_DIR}',
             "done",
             f"tar -cf {tar_path} -C {PYDOCK_STAGING_DIR} .",
+            # Only once the archive is packed: on a failure `set -e` stops
+            # above this and the folder is left to be read.
+            'rm -rf "$TCOARSE_PYDOCK_TMP"',
         ]
     )
 

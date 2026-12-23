@@ -203,6 +203,7 @@ MODULES = {
 }
 
 import slurm_utils  # noqa: E402  (imported after the sys.path setup above)
+import tcoarse_steps  # noqa: E402
 
 
 def _fake_launch(
@@ -1583,6 +1584,42 @@ def test_the_generic_script_leaves_out_what_was_not_asked_for():
 
     assert "#SBATCH --partition=compute" in script
     assert "#SBATCH --array=1-1" in script
+
+
+def test_pydock_gets_a_temporary_folder_of_its_own():
+    """
+    worker_chunk.py puts its results in
+
+        $TMPDIR/pydock_array_${SLURM_JOB_ID:-local}_<chunk>
+
+    with exist_ok=True, never cleans it, and then tars everything it finds
+    there. Off SLURM the job id is the literal "local", so every local run
+    shares one folder and each archive carries every earlier run's complexes
+    too. Found by running two layouts in a row: the second produced 110 energy
+    rows for 55 models, 55 of them from the previous run.
+
+    merge_energies joins on the TCoaRse energies, so the extra rows are dropped
+    and the numbers come out right -- which is what makes this worth a test
+    rather than a comment. Giving the step its own TMPDIR costs nothing and
+    keeps it on whatever fast local disk the cluster set.
+    """
+    block = FakeBlock(config=base_config())
+    command = tcoarse_steps.pydock_command(block, "pydock_config.yaml", "out.tar", 4)
+
+    assert "TMPDIR" in command
+
+    # Unique per run, not a fixed name, and under whatever TMPDIR already is
+    assert "$$" in command
+    assert "${TMPDIR:-/tmp}" in command
+
+    # Made before the workers run and removed after the archive is packed
+    tmp_line = next(i for i, l in enumerate(command.splitlines()) if "export TMPDIR" in l)
+    worker_line = next(i for i, l in enumerate(command.splitlines()) if "worker_chunk.py" in l)
+    tar_line = next(i for i, l in enumerate(command.splitlines()) if l.startswith("tar -cf"))
+    cleanups = [i for i, l in enumerate(command.splitlines()) if 'rm -rf "$TCOARSE_PYDOCK_TMP"' in l]
+
+    assert tmp_line < worker_line, "TMPDIR must be set before the workers start"
+    assert any(i > tar_line for i in cleanups), "the folder must be removed after the archive"
 
 
 def test_the_setup_check_reports_every_path_it_looked_at():
