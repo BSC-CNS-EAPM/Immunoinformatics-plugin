@@ -58,7 +58,29 @@ class Block:
         self.outputs[key] = value
 
 
-def run(label: str, command: str, dry_run: bool) -> typing.Optional[bool]:
+def job_env(python: str) -> typing.Dict[str, str]:
+    """
+    The environment the launcher gives a job, as far as it matters here.
+
+    tcoarse_utils.launch() exports PATH=<interpreter's bin>:$PATH for every
+    step, because the scripts pipe PDB files through console programs that live
+    next to the interpreter (pdb_selchain, pdb_chain, pdb_reres,
+    pdb_delhetatm from pdb-tools) and call them by bare name. Running the
+    interpreter by its absolute path does not put its bin/ on PATH, so without
+    this a step dies with exit 127 -- and the harness would be reporting its own
+    omission as a defect in the plugin.
+    """
+    environment = dict(os.environ)
+
+    if os.path.isabs(python):
+        bin_dir = os.path.dirname(python)
+        environment["PATH"] = bin_dir + os.pathsep + environment.get("PATH", "")
+
+    return environment
+
+
+def run(label: str, command: str, dry_run: bool,
+        env: typing.Optional[typing.Dict[str, str]] = None) -> typing.Optional[bool]:
     """
     Run one step. None means it was not attempted.
     """
@@ -76,7 +98,8 @@ def run(label: str, command: str, dry_run: bool) -> typing.Optional[bool]:
 
     try:
         result = subprocess.run(
-            command, shell=True, capture_output=True, text=True, timeout=7200
+            command, shell=True, capture_output=True, text=True, timeout=7200,
+            env=env,
         )
     except subprocess.TimeoutExpired:
         print("  TIMED OUT after 2 h")
@@ -251,11 +274,12 @@ def main() -> int:
     print(f"TCoaRse : {args.tcoarse}")
     print(f"Steps   : {args.steps} -> {', '.join(chosen)}")
 
+    environment = job_env(args.python)
     outcomes = {}
 
     for name in chosen:
         label, command = builders[name]()
-        outcomes[name] = run(label, command, args.dry_run)
+        outcomes[name] = run(label, command, args.dry_run, environment)
 
         # Each step feeds the next, so carrying on past a failure only produces
         # a second failure with a less useful message.

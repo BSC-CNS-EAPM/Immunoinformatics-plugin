@@ -20,13 +20,29 @@ Horus.
 |---|---|---|
 | A TCoaRse checkout | holds `scripts/`, `src/`, `pydock/`, `pretrained_models/`, `data/` | on the machine that runs the jobs |
 | A python environment with the TCoaRse dependencies | torch, transformers, DockQ, tcrdist, anarci, h5py, Levenshtein, joblib… | **not** installed by the plugin |
+| `pdb-tools` **on the PATH** | *Quality Metrics* and *Replica Consensus* only | see below — this one is easy to miss |
 | The pyDock Singularity image | only for the *pyDock Energies* block | ships as `pydock/pydock.sif` in the checkout; the setting overrides it |
-| A folder of AlphaFold3 outputs | the input of the pipeline | one subfolder per complex |
+| A folder of predicted structures | the input of the pipeline | any of the three layouts below |
 | A GPU | only for *ESMC Embeddings* with `device = cuda` | CPU works, slower |
 
 The heavy scientific stack is deliberately kept out of `plugin.meta`: the blocks
 shell out to the TCoaRse scripts instead of importing them, so you point the
 plugin at an environment that already works.
+
+**Why `pdb-tools` has its own row.** Every other dependency is *imported* by a
+script, so a missing one shows up as an ImportError naming the package.
+`pw_sim.py` and `process_folder.py` instead pipe PDB files through its
+command-line programs (`pdb_selchain`, `pdb_chain`, `pdb_reres`,
+`pdb_delhetatm`), calling them by bare name. An environment without it fails
+with `returned non-zero exit status 127` — the shell's "command not found" —
+naming a *program*, from inside a worker thread, which is considerably harder to
+read back to a missing package.
+
+The blocks already put the interpreter's `bin/` on the job's `PATH`, so these
+programs resolve without the environment being activated, on a cluster and
+locally alike. That handles *where* they are, not *whether* they are installed:
+`devtools/tcoarse-env.yml` had omitted the package, and an environment built
+from it could not run those two analyses. A run using neither is unaffected.
 
 ### Accepted input layouts
 
