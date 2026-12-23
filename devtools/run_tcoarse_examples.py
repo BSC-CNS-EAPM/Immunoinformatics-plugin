@@ -149,8 +149,10 @@ def main() -> int:
     parser.add_argument("--layout", default="test_pdbs",
                         help="examples/inference/<layout>, or an absolute path to a folder")
     parser.add_argument("--work", help="Where to run. Default: a folder in the system temp dir")
-    parser.add_argument("--steps", default="structure", choices=sorted(GROUPS),
-                        help="Which group of steps to run")
+    parser.add_argument("--steps", default="structure",
+                        help="A group (" + ", ".join(sorted(GROUPS)) + ") or a "
+                             "comma-separated list of step names, in the order "
+                             "to run them")
     parser.add_argument("--tcoarse", default=os.path.expanduser("~/GitHub/TCoaRse"))
     parser.add_argument("--python", default=os.path.expanduser("~/micromamba/envs/tcoarse/bin/python"))
     parser.add_argument("--cpus", type=int, default=4)
@@ -209,7 +211,14 @@ def main() -> int:
 
     cpus = args.cpus
     chain_map = args.chain_map
-    chosen = GROUPS[args.steps]
+
+    # A group, or the steps themselves: running one analysis on its own is how
+    # you find out what it does with an input it should refuse, without paying
+    # for the rest of the pipeline first.
+    if args.steps in GROUPS:
+        chosen = GROUPS[args.steps]
+    else:
+        chosen = [name.strip() for name in args.steps.split(",") if name.strip()]
 
     # Built lazily: pyDock's config has to exist before its command is built,
     # and building every command up front would write it on a dry run too.
@@ -273,6 +282,12 @@ def main() -> int:
     print(f"Python  : {args.python}")
     print(f"TCoaRse : {args.tcoarse}")
     print(f"Steps   : {args.steps} -> {', '.join(chosen)}")
+
+    unknown = [name for name in chosen if name not in builders]
+    if unknown:
+        print(f"\nNo such step(s): {', '.join(unknown)}")
+        print(f"Known steps: {', '.join(builders)}")
+        return 2
 
     environment = job_env(args.python)
     outcomes = {}
