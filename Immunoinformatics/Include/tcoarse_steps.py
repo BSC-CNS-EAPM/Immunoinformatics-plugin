@@ -369,15 +369,19 @@ def energetic_scorer_command(
     threshold: int,
     workers: int,
     io_workers: int,
+    potential: typing.Optional[str] = None,
 ) -> str:
     """
     Score the contacts of every model with the statistical potentials.
+
+    `potential` overrides the folder the installation was configured with, for
+    a run that brings its own.
     """
     return (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'energetic_scorer.py'))}"
         f" -pdb {pdb_dir}"
         f" -cmd {cm_dir}"
-        f" -pot {shlex.quote(potential_dir(block))}"
+        f" -pot {shlex.quote(potential or potential_dir(block))}"
         f" -out {energies_csv}"
         f" -chains {shlex.quote(str(chain_map))}"
         f" -t {int(threshold)}"

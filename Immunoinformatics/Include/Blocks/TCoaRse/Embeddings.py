@@ -62,9 +62,13 @@ device_variable = PluginVariable(
 normalized_variable = PluginVariable(
     id="normalized",
     name="Normalize",
-    description="Normalize the embeddings.",
+    description=(
+        "Normalize the embeddings. Off by default, as in inference.nf: the "
+        "shipped classifiers are run on embeddings that are not normalized, "
+        "and normalizing them changes the features they are scored from."
+    ),
     type=VariableTypes.BOOLEAN,
-    defaultValue=True,
+    defaultValue=False,
 )
 
 no_compile_variable = PluginVariable(
@@ -106,7 +110,7 @@ def initial_embeddings(block: SlurmBlock):
         metadata_csv,
         embeddings,
         device,
-        bool(variable_or(block, normalized_variable, True)),
+        bool(variable_or(block, normalized_variable, False)),
         bool(variable_or(block, no_compile_variable, True)),
         variable_or(block, batch_size_variable, None),
         config_dir,

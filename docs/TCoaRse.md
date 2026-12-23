@@ -220,6 +220,21 @@ Three analyses are **off by default** and each is a switch of its own:
 | *Similarity to the training complexes* | TCRdist, Smith-Waterman and Levenshtein in sequence, DockQ in structure | — |
 | *Replica consensus* | pairwise DockQ between the models of each TCR | — |
 
+### Bringing your own models
+
+Each classifier, the potentials folder and the embeddings may be supplied per
+run, in any combination; anything left out falls back to what the installation
+is configured with. Supplying the embeddings skips the ESMC step, which is the
+only one that wants a GPU.
+
+The **contact threshold** is tied to the potentials: the folders are named
+after the threshold they were fitted at (`pot_7` is the 7 Å one), and
+`inference.nf` hardcodes `-t 7` to match the `pot_7` it ships. So it is only
+editable when a potentials folder is supplied **together with** a structure or
+a bimodal classifier — the two that read contacts. A sequence classifier reads
+none, so it does not unlock the field, and asking anyway is refused with the
+reason rather than quietly scoring with a mismatched threshold.
+
 The quality assessment is the only one with a prerequisite: its metrics come
 from the confidence JSONs, so it cannot run on a plain folder of PDB files.
 The pipeline looks for those files on the machine that will run the jobs and

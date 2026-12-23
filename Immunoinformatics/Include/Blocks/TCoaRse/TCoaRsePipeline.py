@@ -27,6 +27,9 @@ completes, so a failed run shows exactly how far it got.
 
 import os
 import shlex
+
+# The threshold pot_7 was fitted at, which inference.nf hardcodes
+DEFAULT_ENERGY_THRESHOLD = 7
 import typing
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
@@ -173,6 +176,54 @@ pdb_dir_output = PluginVariable(
 # ==========================#
 # Other variables
 # ==========================#
+seq_model_variable = PluginVariable(
+    id="seq_model",
+    name="Sequence classifier",
+    description=(
+        "Overrides the sequence classifier for this run. Leave it empty to use "
+        "the one the installation is configured with."
+    ),
+    type=VariableTypes.FILE,
+    allowedValues=["json"],
+    placeholder="Optional",
+)
+
+bi_model_variable = PluginVariable(
+    id="bi_model",
+    name="Bimodal classifier",
+    description=(
+        "Overrides the bimodal classifier for this run. Leave it empty to use "
+        "the one the installation is configured with."
+    ),
+    type=VariableTypes.FILE,
+    allowedValues=["json"],
+    placeholder="Optional",
+)
+
+potential_variable = PluginVariable(
+    id="potential",
+    name="Statistical potentials",
+    description=(
+        "Overrides the potentials folder for this run. The folder is named "
+        "after its contact threshold (pot_7 is the 7 A one), so supplying one "
+        "is what makes the contact threshold below worth changing."
+    ),
+    type=VariableTypes.FOLDER,
+    placeholder="Optional",
+)
+
+embeddings_h5_variable = PluginVariable(
+    id="embeddings_h5",
+    name="Embeddings",
+    description=(
+        "Embeddings computed earlier. Supplying them skips the ESMC step, "
+        "which is the only one that wants a GPU."
+    ),
+    type=VariableTypes.FILE,
+    allowedValues=["h5"],
+    placeholder="Optional",
+)
+
 quality_variable = PluginVariable(
     id="quality",
     name="Structural quality assessment",
@@ -402,6 +453,50 @@ def _require_confidence_files(block: SlurmBlock, af3_dir: str) -> None:
         )
 
 
+def _checked_threshold(
+    block: SlurmBlock,
+    potential: typing.Optional[str],
+    own_str_model: typing.Optional[str],
+    own_bi_model: typing.Optional[str],
+) -> int:
+    """
+    The contact threshold, refused unless changing it means something.
+
+    The potentials are named after the threshold they were fitted at -- pot_7
+    is the 7 A one -- and inference.nf hardcodes `-t 7` to match the pot_7 it
+    ships. So the threshold is not free: it describes the potential. Changing
+    it is only meaningful when a potential is supplied together with a
+    classifier that reads contacts, which is the structure one or the bimodal
+    one. A sequence classifier reads no contacts at all.
+    """
+    threshold = int(_setting(
+        block, "energy_threshold", energy_threshold_variable, 7
+    ))
+
+    if threshold == DEFAULT_ENERGY_THRESHOLD:
+        return threshold
+
+    if not potential:
+        raise Exception(
+            f"The contact threshold is {threshold} and no potentials folder "
+            f"was supplied. The potentials are fitted at one threshold and "
+            f"named after it, so supply the matching folder, or leave the "
+            f"threshold at {DEFAULT_ENERGY_THRESHOLD}."
+        )
+
+    if not (own_str_model or own_bi_model):
+        raise Exception(
+            f"The contact threshold is {threshold}, but no structure or "
+            f"bimodal classifier was supplied. Only those two read the "
+            f"contacts the potentials score; a sequence classifier does not, "
+            f"so the threshold would change nothing. Supply the classifier "
+            f"trained with these potentials, or leave the threshold at "
+            f"{DEFAULT_ENERGY_THRESHOLD}."
+        )
+
+    return threshold
+
+
 def _models(block: SlurmBlock) -> typing.Set[str]:
     """
     The predictors to run, as inference.nf validates them.
@@ -504,6 +599,21 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     structural = bool({"str", "bi"} & models)
     sequential = bool({"seq", "bi"} & models)
 
+    # What this run brings of its own; anything left out falls back to the
+    # installation's configuration (R6)
+    own_str_model = _setting(block, "str_model", model_variable, None)
+    own_seq_model = _setting(block, "seq_model", seq_model_variable, None)
+    own_bi_model = _setting(block, "bi_model", bi_model_variable, None)
+    own_potential = _setting(block, "potential", potential_variable, None)
+    own_embeddings = _setting(block, "embeddings_h5", embeddings_h5_variable, None)
+
+    if own_embeddings:
+        embeddings_h5 = str(own_embeddings)
+
+    threshold = _checked_threshold(
+        block, own_potential, own_str_model, own_bi_model
+    )
+
     steps = [
         ("Copy Models", copy_models_command(
             block, af3_dir, pdb_dir, job_cpus(block, 4)
@@ -568,11 +678,10 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
                 cm_dir,
                 energies_csv,
                 checked_chain_map(chain_map),
-                int(_setting(
-                    block, "energy_threshold", energy_threshold_variable, 7
-                )),
+                threshold,
                 cpus,
                 int(_setting(block, "io_workers", io_workers_variable, 8)),
+                str(own_potential) if own_potential else None,
             )),
             ("Merge Energies", merge_energies_command(
                 block, energies_csv, metadata_csv, pydock_tar, merged_csv
@@ -580,7 +689,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
         ]
 
     # The one step that wants a GPU, so it is skipped unless a model reads it
-    if sequential:
+    if sequential and not own_embeddings:
         weights = esmc_weights(block)
         esmc_config = (
             write_esmc_config(tcoarse_root(block), weights) if weights else None
@@ -594,7 +703,9 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             metadata_csv,
             embeddings_h5,
             str(_setting(block, "device", device_variable, "cuda")),
-            True,
+            # inference.nf leaves params.normalized false, so the embeddings
+            # the shipped classifiers are run on are not normalized
+            False,
             True,
             None,
             esmc_config,
@@ -605,17 +716,25 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             block,
             merged_csv,
             str_predictions,
-            str(_setting(block, "model", model_variable, None) or str_model(block)),
+            str(own_str_model or str_model(block)),
         )))
 
     if "seq" in models:
         steps.append(("Sequence Predictor", predictor_seq_command(
-            block, metadata_csv, embeddings_h5, seq_predictions, seq_model(block)
+            block,
+            metadata_csv,
+            embeddings_h5,
+            seq_predictions,
+            str(own_seq_model or seq_model(block)),
         )))
 
     if "bi" in models:
         steps.append(("Bimodal Predictor", predictor_bi_command(
-            block, merged_csv, embeddings_h5, bi_predictions, bi_model(block)
+            block,
+            merged_csv,
+            embeddings_h5,
+            bi_predictions,
+            str(own_bi_model or bi_model(block)),
         )))
 
     steps.append(("Final Output", final_output_command(

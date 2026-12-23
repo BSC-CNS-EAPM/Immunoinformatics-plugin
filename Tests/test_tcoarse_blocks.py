@@ -474,7 +474,10 @@ def test_embeddings_on_gpu():
 
     assert "emb_generator.py" in command
     assert "-d cuda" in command
-    assert "-norm" in command
+    # inference.nf leaves params.normalized false and always passes
+    # --no-compile; normalizing would change the features the shipped
+    # classifiers are scored from
+    assert "-norm" not in command
     assert "--no-compile" in command
     # Nothing is overridden unless the weights are configured
     assert "PYTHONPATH" not in command
@@ -961,9 +964,13 @@ def test_pipeline_publishes_only_the_declared_outputs():
 
 
 
-def _pipeline_block(variables=None, responses=None):
+def _pipeline_block(variables=None, responses=None, setup=None):
     """
     The all-in-one block, with the terms accepted so it reaches its command.
+
+    `setup` is what the setup page stored, which is how the pipeline is
+    normally driven; `variables` are the block's own, which still work so a
+    flow can be driven by hand.
     """
     block = FakeBlock(
         inputs={"af3_dir": touch("af3_outputs", directory=True)},
@@ -975,6 +982,7 @@ def _pipeline_block(variables=None, responses=None):
     block.variables["setup_tcoarse"] = {
         "accepted_non_commercial": True,
         "accepted_af3_terms": True,
+        **(setup or {}),
     }
 
     return block
@@ -1183,6 +1191,128 @@ def test_the_confidence_check_only_runs_for_quality():
     module.initial_tcoarse_pipeline(block)
 
     assert not [c for c in block.remote.commands if "confidences" in c]
+
+
+
+def test_the_pipeline_takes_its_own_models_and_potential():
+    """
+    R6: every classifier, the potential and the embeddings may be supplied, in
+    any combination, and anything left out falls back to the default.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(setup={
+        "str_model": "/data/mine/str.json",
+        "bi_model": "/data/mine/bi.json",
+        "potential": "/data/mine/pot_5",
+        "energy_threshold": 5,
+    })
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "-m /data/mine/str.json" in command
+    assert "-m /data/mine/bi.json" in command
+    assert "-pot /data/mine/pot_5" in command
+    # The one that was not supplied still comes from the installation
+    assert f"-m {TCOARSE_ROOT}/pretrained_models/tcoarse_seq.json" in command
+
+
+def test_supplied_embeddings_replace_the_gpu_step():
+    """
+    R6: with an embeddings file there is nothing to generate, which is the
+    whole point -- it is the only step that wants a GPU.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(setup={
+        "models": "seq",
+        "embeddings_h5": "/data/mine/embeddings.h5",
+    })
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    assert "emb_generator.py" not in command
+    assert "-emb /data/mine/embeddings.h5" in command
+
+
+def test_the_threshold_needs_a_potential_and_a_contact_model():
+    """
+    R7: the threshold goes with the potential -- pot_7 is the 7 A one, and
+    inference.nf hardcodes -t 7 to match it. Changing it only means something
+    when a potential is supplied together with a classifier that reads
+    contacts, so the structure or the bimodal one.
+    """
+    module = block_module("TCoaRsePipeline")
+
+    # A potential and the structure classifier: allowed
+    block = _pipeline_block(setup={
+        "potential": "/data/mine/pot_5",
+        "str_model": "/data/mine/str.json",
+        "energy_threshold": 5,
+        "models": "str",
+    })
+    module.initial_tcoarse_pipeline(block)
+    assert "-t 5" in block.command
+
+    # A potential and the bimodal classifier: allowed
+    block = _pipeline_block(setup={
+        "potential": "/data/mine/pot_5",
+        "bi_model": "/data/mine/bi.json",
+        "energy_threshold": 5,
+        "models": "bi",
+    })
+    module.initial_tcoarse_pipeline(block)
+    assert "-t 5" in block.command
+
+
+def test_the_threshold_is_refused_without_a_potential():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(setup={
+        "str_model": "/data/mine/str.json",
+        "energy_threshold": 5,
+        "models": "str",
+    })
+
+    try:
+        module.initial_tcoarse_pipeline(block)
+    except Exception as error:
+        assert "potential" in str(error).lower()
+    else:
+        raise AssertionError("A threshold without a potential was not refused")
+
+
+def test_a_sequence_classifier_does_not_unlock_the_threshold():
+    """
+    R7 spells this one out: a sequence classifier reads no contacts at all, so
+    supplying one and a potential still does not make the threshold meaningful.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(setup={
+        "potential": "/data/mine/pot_5",
+        "seq_model": "/data/mine/seq.json",
+        "energy_threshold": 5,
+        "models": "seq",
+    })
+
+    try:
+        module.initial_tcoarse_pipeline(block)
+    except Exception as error:
+        message = str(error).lower()
+        assert "structure" in message or "bimodal" in message
+    else:
+        raise AssertionError("A sequence classifier unlocked the threshold")
+
+
+def test_the_default_threshold_needs_no_potential():
+    """
+    Leaving it at 7 is what pot_7 is, so it is never refused.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block({"models": "str"})
+
+    module.initial_tcoarse_pipeline(block)
+
+    assert "-t 7" in block.command
 
 
 def test_pipeline_passes_one_chain_map_to_both_scripts():
