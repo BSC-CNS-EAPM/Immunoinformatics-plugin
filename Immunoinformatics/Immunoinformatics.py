@@ -80,9 +80,9 @@ def create_plugin():
 
     immunoPlugin.addBlock(embeddingsBlock)
 
-    from Blocks.TCoaRse.PredictorESMC import predictorESMCBlock  # type: ignore
+    from Blocks.TCoaRse.PredictorSeq import predictorSeqBlock  # type: ignore
 
-    immunoPlugin.addBlock(predictorESMCBlock)
+    immunoPlugin.addBlock(predictorSeqBlock)
 
     from Blocks.TCoaRse.PyDockEnergies import pydockEnergiesBlock  # type: ignore
 
@@ -104,13 +104,13 @@ def create_plugin():
 
     immunoPlugin.addBlock(mergeEnergiesBlock)
 
-    from Blocks.TCoaRse.PredictorTCoaRse import predictorTCoaRseBlock  # type: ignore
+    from Blocks.TCoaRse.PredictorStr import predictorStrBlock  # type: ignore
 
-    immunoPlugin.addBlock(predictorTCoaRseBlock)
+    immunoPlugin.addBlock(predictorStrBlock)
 
-    from Blocks.TCoaRse.PredictorBimodal import predictorBimodalBlock  # type: ignore
+    from Blocks.TCoaRse.PredictorBi import predictorBiBlock  # type: ignore
 
-    immunoPlugin.addBlock(predictorBimodalBlock)
+    immunoPlugin.addBlock(predictorBiBlock)
 
     # ========== Configs ========== #
     from Configs.columns_to_delete import columns_to_delete_config

@@ -1,26 +1,24 @@
 """
-Structure/energy based TCoaRse predictor.
+Bimodal predictor: energies + ESMC embeddings.
 
-Port of the `predictor_tcoarse` process of tcoarse_prediction.nf.
+Port of the `predictor_bimodal` process of tcoarse_prediction.nf.
 """
-
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
-from tcoarse_steps import predictor_tcoarse_command  # type: ignore
-
+from tcoarse_steps import predictor_bi_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
     output_prefix,
+    bi_model,
     ensure_produced,
     finish,
     launch,
     required_input,
     show_results,
     stage,
-    tcoarse_model,
     variable_or,
 )
 
@@ -36,12 +34,21 @@ merged_csv_variable = PluginVariable(
     required=True,
 )
 
+embeddings_variable = PluginVariable(
+    id="embeddings_h5",
+    name="Embeddings",
+    description="ESMC embeddings of the same models.",
+    type=VariableTypes.FILE,
+    allowedValues=["h5"],
+    required=True,
+)
+
 # ==========================#
 # Outputs
 # ==========================#
 predictions_output = PluginVariable(
-    id="tcoarse_predictions_csv",
-    name="TCoaRse predictions",
+    id="bimodal_predictions_csv",
+    name="Bimodal predictions",
     description="Predicted binding of every TCR-pMHC model.",
     type=VariableTypes.FILE,
     allowedValues=["csv"],
@@ -53,7 +60,7 @@ predictions_output = PluginVariable(
 model_variable = PluginVariable(
     id="model",
     name="Model",
-    description="Overrides the TCoaRse model configured in the plugin settings.",
+    description="Overrides the bimodal model configured in the plugin settings.",
     type=VariableTypes.FILE,
     allowedValues=["json"],
     placeholder="Optional",
@@ -68,27 +75,30 @@ open_results_variable = PluginVariable(
 )
 
 
-def initial_predictor_tcoarse(block: SlurmBlock):
+def initial_predictor_bi(block: SlurmBlock):
     """
-    Score the models with the TCoaRse model.
+    Score the models with the bimodal model.
     """
 
     merged_csv = stage(required_input(block, merged_csv_variable))
+    embeddings = stage(required_input(block, embeddings_variable))
     prefix = output_prefix(block)
 
-    predictions = f"{prefix}_tcoarse_predictions.csv"
-    model = variable_or(block, model_variable, None) or tcoarse_model(block)
+    predictions = f"{prefix}_bimodal_predictions.csv"
+    model = variable_or(block, model_variable, None) or bi_model(block)
 
-    command = predictor_tcoarse_command(block, merged_csv, predictions, str(model))
+    command = predictor_bi_command(
+        block, merged_csv, embeddings, predictions, str(model)
+    )
 
-    block.extraData["tcoarse_predictions_csv"] = predictions
+    block.extraData["bimodal_predictions_csv"] = predictions
 
-    print("Running the TCoaRse predictor")
+    print("Running the bimodal predictor")
 
-    launch(block, command, upload=[merged_csv])
+    launch(block, command, upload=[merged_csv, embeddings])
 
 
-def final_predictor_tcoarse(block: SlurmBlock):
+def final_predictor_bi(block: SlurmBlock):
     """
     Publish the predictions.
     """
@@ -96,25 +106,25 @@ def final_predictor_tcoarse(block: SlurmBlock):
     finish(block)
 
     predictions = ensure_produced(
-        block.extraData["tcoarse_predictions_csv"], "The TCoaRse predictions"
+        block.extraData["bimodal_predictions_csv"], "The bimodal predictions"
     )
 
     if variable_or(block, open_results_variable, True):
-        show_results(block, predictions, "TCoaRse predictions")
+        show_results(block, predictions, "TCoaRse bimodal predictions")
 
     block.setOutput(predictions_output.id, predictions)
 
 
-predictorTCoaRseBlock = SlurmBlock(
-    id="tcoarse_predictor_tcoarse",
-    name="TCoaRse Predictor",
+predictorBiBlock = SlurmBlock(
+    id="tcoarse_predictor_bimodal",
+    name="Bimodal Predictor",
     description=(
-        "Predict TCR-pMHC binding from the coarse-grained and pyDock energies "
-        "of the AlphaFold3 models."
+        "Predict TCR-pMHC binding combining the energetic features with the "
+        "ESMC sequence embeddings."
     ),
-    initialAction=initial_predictor_tcoarse,
-    finalAction=final_predictor_tcoarse,
-    inputs=[merged_csv_variable],
+    initialAction=initial_predictor_bi,
+    finalAction=final_predictor_bi,
+    inputs=[merged_csv_variable, embeddings_variable],
     variables=BSC_JOB_VARIABLES + [model_variable, open_results_variable],
     outputs=[predictions_output],
     category=TCOARSE_CATEGORY,

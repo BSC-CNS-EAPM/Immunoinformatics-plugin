@@ -175,14 +175,14 @@ MODULES = {
         "StructureMetadata",
         "Similarities",
         "Embeddings",
-        "PredictorESMC",
+        "PredictorSeq",
         "PyDockEnergies",
         "ContactMaps",
         "PairwiseDockQ",
         "EnergeticScorer",
         "MergeEnergies",
-        "PredictorTCoaRse",
-        "PredictorBimodal",
+        "PredictorStr",
+        "PredictorBi",
         "TCoaRsePipeline",
     ]
 }
@@ -279,7 +279,9 @@ def test_quality_metrics_command():
     assert "--workers 8" in command
     assert "--threshold 70" in command
     # The Nextflow pipeline passed a file to an argument expecting a folder
-    assert f"--ipsae-scripts-dir {TCOARSE_ROOT}/src" in command
+    # ae599e4 takes the ipsae script itself, not the folder holding it
+    assert f"--ipsae-script {TCOARSE_ROOT}/src/ipsae.py" in command
+    assert "--ipsae-scripts-dir" not in command
     assert "--fast" not in command
 
     # The AF3 outputs folder is used in place, never uploaded
@@ -422,8 +424,15 @@ def test_similarities():
     module.initial_similarities(block)
     command = block.command
 
-    assert f"-pre {TCOARSE_ROOT}/data/af3_training.csv" in command
+    assert (
+        f"-pre {TCOARSE_ROOT}/data/metadata_af3_training_tcrpmhc.csv" in command
+    )
     assert f"-pre_pdb {TCOARSE_ROOT}/data/pdbs" in command
+    # ae599e4 renamed the query-side flags and the worker count
+    for flag in ("-pdb_info", "-pdb_dir", "-out_seq", "-out_str", "-workers"):
+        assert flag in command
+    for gone in ("-post ", "-post_pdb", "-o_seq", "-o_str", "-n_jobs"):
+        assert gone not in command
     assert block.uploads == [f"{BASENAME}_metadata.csv", f"{BASENAME}_pdb"]
 
     touch("sim_seq.csv")
@@ -470,7 +479,7 @@ def test_embeddings_on_cpu():
 
 
 def test_predictor_esmc():
-    module = block_module("PredictorESMC")
+    module = block_module("PredictorSeq")
     block = FakeBlock(
         inputs={
             "metadata_csv": touch(f"{BASENAME}_metadata.csv"),
@@ -480,14 +489,14 @@ def test_predictor_esmc():
         config=base_config(),
     )
 
-    module.initial_predictor_esmc(block)
+    module.initial_predictor_seq(block)
     command = block.command
 
-    assert "predictor_esmc.py" in command
-    assert f"-m {TCOARSE_ROOT}/pretrained_models/esmc.json" in command
+    assert "predictor_tcoarse_seq.py" in command
+    assert f"-m {TCOARSE_ROOT}/pretrained_models/tcoarse_seq.json" in command
 
     touch(f"{BASENAME}_esmc_predictions.csv")
-    module.final_predictor_esmc(block)
+    module.final_predictor_seq(block)
 
     assert block.outputs["esmc_predictions_csv"].endswith("_esmc_predictions.csv")
 
@@ -582,7 +591,7 @@ def test_energetic_scorer():
     command = block.command
 
     assert "energetic_scorer.py" in command
-    assert f"-pot {TCOARSE_ROOT}/pretrained_models/potential" in command
+    assert f"-pot {TCOARSE_ROOT}/pretrained_models/potentials/pot_7" in command
     assert "-chains D:E:C:A:B" in command
     assert "-w 16" in command
     assert block.uploads == [f"{BASENAME}_cm", f"{BASENAME}_pdb"]
@@ -610,6 +619,11 @@ def test_merge_energies_with_optional_metrics():
 
     assert "merge_energies.py" in command
     assert "-metrics" in command
+    # ae599e4 renamed the archive and the output flag
+    assert "-pydock " in command
+    assert "-out " in command
+    assert "-tar " not in command
+    assert "-o " not in command
     assert len(block.uploads) == 4
 
     touch(f"{BASENAME}_tcoarse_pydock_energies.csv")
@@ -619,27 +633,27 @@ def test_merge_energies_with_optional_metrics():
 
 
 def test_predictor_tcoarse():
-    module = block_module("PredictorTCoaRse")
+    module = block_module("PredictorStr")
     block = FakeBlock(
         inputs={"merged_csv": touch(f"{BASENAME}_tcoarse_pydock_energies.csv")},
         variables={"open_results": False},
         config=base_config(),
     )
 
-    module.initial_predictor_tcoarse(block)
+    module.initial_predictor_str(block)
     command = block.command
 
-    assert "predictor_tcoarse.py" in command
-    assert f"-m {TCOARSE_ROOT}/pretrained_models/tcoarse.json" in command
+    assert "predictor_tcoarse_str.py" in command
+    assert f"-m {TCOARSE_ROOT}/pretrained_models/tcoarse_str.json" in command
 
     touch(f"{BASENAME}_tcoarse_predictions.csv")
-    module.final_predictor_tcoarse(block)
+    module.final_predictor_str(block)
 
     assert block.outputs["tcoarse_predictions_csv"].endswith("_tcoarse_predictions.csv")
 
 
 def test_predictor_bimodal():
-    module = block_module("PredictorBimodal")
+    module = block_module("PredictorBi")
     block = FakeBlock(
         inputs={
             "merged_csv": touch(f"{BASENAME}_tcoarse_pydock_energies.csv"),
@@ -649,14 +663,14 @@ def test_predictor_bimodal():
         config=base_config(),
     )
 
-    module.initial_predictor_bimodal(block)
+    module.initial_predictor_bi(block)
     command = block.command
 
-    assert "predictor_bimodal.py" in command
-    assert f"-m {TCOARSE_ROOT}/pretrained_models/bimodal.json" in command
+    assert "predictor_tcoarse_bi.py" in command
+    assert f"-m {TCOARSE_ROOT}/pretrained_models/tcoarse_bi.json" in command
 
     touch(f"{BASENAME}_bimodal_predictions.csv")
-    module.final_predictor_bimodal(block)
+    module.final_predictor_bi(block)
 
     assert block.outputs["bimodal_predictions_csv"].endswith("_bimodal_predictions.csv")
 

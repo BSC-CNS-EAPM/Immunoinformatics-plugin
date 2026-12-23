@@ -165,21 +165,21 @@ def pydock_dir(block: PluginBlock) -> str:
     return _resolve(block, tcoarse_pydock_dir_variable, "pydock")
 
 
-def tcoarse_model(block: PluginBlock) -> str:
+def str_model(block: PluginBlock) -> str:
     """Path to the TCoaRse XGBoost model."""
-    return _resolve(block, tcoarse_model_variable, "pretrained_models", "tcoarse.json")
+    return _resolve(block, tcoarse_model_variable, "pretrained_models", "tcoarse_str.json")
 
 
-def bimodal_model(block: PluginBlock) -> str:
+def bi_model(block: PluginBlock) -> str:
     """Path to the bimodal model."""
     return _resolve(
-        block, tcoarse_bimodal_model_variable, "pretrained_models", "bimodal.json"
+        block, tcoarse_bimodal_model_variable, "pretrained_models", "tcoarse_bi.json"
     )
 
 
-def esmc_model(block: PluginBlock) -> str:
+def seq_model(block: PluginBlock) -> str:
     """Path to the ESMC model."""
-    return _resolve(block, tcoarse_esmc_model_variable, "pretrained_models", "esmc.json")
+    return _resolve(block, tcoarse_esmc_model_variable, "pretrained_models", "tcoarse_seq.json")
 
 
 def quality_model(block: PluginBlock) -> str:
@@ -192,13 +192,13 @@ def quality_model(block: PluginBlock) -> str:
 def potential_dir(block: PluginBlock) -> str:
     """Folder with the statistical potentials."""
     return _resolve(
-        block, tcoarse_potential_dir_variable, "pretrained_models", "potential"
+        block, tcoarse_potential_dir_variable, "pretrained_models", "potentials", "pot_7"
     )
 
 
 def af3_training_csv(block: PluginBlock) -> str:
     """Reference AF3 training set."""
-    return _resolve(block, tcoarse_af3_training_variable, "data", "af3_training.csv")
+    return _resolve(block, tcoarse_af3_training_variable, "data", "metadata_af3_training_tcrpmhc.csv")
 
 
 def af3_training_pdbs(block: PluginBlock) -> str:

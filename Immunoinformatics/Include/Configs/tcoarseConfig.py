@@ -90,7 +90,7 @@ tcoarse_pydock_dir_variable = PluginVariable(
 tcoarse_model_variable = PluginVariable(
     id="tcoarse_model",
     name="TCoaRse model",
-    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse.json",
+    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse_str.json",
     type=VariableTypes.FILE,
     allowedValues=["json"],
     placeholder="Optional",
@@ -99,7 +99,7 @@ tcoarse_model_variable = PluginVariable(
 tcoarse_bimodal_model_variable = PluginVariable(
     id="tcoarse_bimodal_model",
     name="Bimodal model",
-    description="Overrides <TCoaRse folder>/pretrained_models/bimodal.json",
+    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse_bi.json",
     type=VariableTypes.FILE,
     allowedValues=["json"],
     placeholder="Optional",
@@ -108,7 +108,7 @@ tcoarse_bimodal_model_variable = PluginVariable(
 tcoarse_esmc_model_variable = PluginVariable(
     id="tcoarse_esmc_model",
     name="ESMC model",
-    description="Overrides <TCoaRse folder>/pretrained_models/esmc.json",
+    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse_seq.json",
     type=VariableTypes.FILE,
     allowedValues=["json"],
     placeholder="Optional",
@@ -126,7 +126,7 @@ tcoarse_quality_model_variable = PluginVariable(
 tcoarse_potential_dir_variable = PluginVariable(
     id="tcoarse_potential_dir",
     name="Statistical potentials folder",
-    description="Overrides <TCoaRse folder>/pretrained_models/potential",
+    description="Overrides <TCoaRse folder>/pretrained_models/potentials/pot_7",
     type=VariableTypes.FOLDER,
     placeholder="Optional",
 )
@@ -136,7 +136,7 @@ tcoarse_af3_training_variable = PluginVariable(
     name="AF3 training CSV",
     description=(
         "Reference set used to compute the similarity of the new predictions. "
-        "Overrides <TCoaRse folder>/data/af3_training.csv"
+        "Overrides <TCoaRse folder>/data/metadata_af3_training_tcrpmhc.csv"
     ),
     type=VariableTypes.FILE,
     allowedValues=["csv"],

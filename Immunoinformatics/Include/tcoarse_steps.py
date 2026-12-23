@@ -108,9 +108,7 @@ def quality_metrics_command(
         f" --seed-workers {int(seed_workers)}"
         f" --pdockq-script {shlex.quote(os.path.join(src, 'pdockq.py'))}"
         f" --pdockq2-script {shlex.quote(os.path.join(src, 'pdockq2_pae.py'))}"
-        # The Nextflow pipeline passed a file here, but process_folder.py joins
-        # "ipsae.py" to this value, so it must be the folder holding the script.
-        f" --ipsae-scripts-dir {shlex.quote(src)}"
+        f" --ipsae-script {shlex.quote(os.path.join(src, 'ipsae.py'))}"
     )
 
     if fast:
@@ -186,12 +184,12 @@ def similarities_command(
     return (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'similarities_af3.py'))}"
         f" -pre {shlex.quote(af3_training_csv(block))}"
-        f" -post {metadata_csv}"
+        f" -pdb_info {metadata_csv}"
         f" -pre_pdb {shlex.quote(af3_training_pdbs(block))}"
-        f" -post_pdb {pdb_dir}"
-        f" -o_seq {sim_seq_csv}"
-        f" -o_str {sim_str_csv}"
-        f" -n_jobs {int(workers)}"
+        f" -pdb_dir {pdb_dir}"
+        f" -out_seq {sim_seq_csv}"
+        f" -out_str {sim_str_csv}"
+        f" -workers {int(workers)}"
     )
 
 
@@ -361,8 +359,8 @@ def merge_energies_command(
         f"{python_exec(block)} {shlex.quote(script_path(block, 'merge_energies.py'))}"
         f" -tcoarse {energies_csv}"
         f" -metadata {metadata_csv}"
-        f" -tar {pydock_tar}"
-        f" -o {merged_csv}"
+        f" -pydock {pydock_tar}"
+        f" -out {merged_csv}"
     )
 
     if metrics_csv:
@@ -402,14 +400,14 @@ def embeddings_command(
     return command
 
 
-def predictor_tcoarse_command(
+def predictor_str_command(
     block: PluginBlock, merged_csv: str, predictions: str, model: str
 ) -> str:
     """
     Score the models with the TCoaRse model.
     """
     return (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_tcoarse.py'))}"
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_tcoarse_str.py'))}"
         f" -df {merged_csv}"
         f" -m {shlex.quote(str(model))}"
         f" -out {predictions}"
@@ -427,7 +425,7 @@ def predictor_seq_command(
     Score the models from the sequence embeddings alone.
     """
     return (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_esmc.py'))}"
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_tcoarse_seq.py'))}"
         f" -df {metadata_csv}"
         f" -emb {embeddings_h5}"
         f" -m {shlex.quote(str(model))}"
@@ -446,7 +444,7 @@ def predictor_bi_command(
     Score the models from the energetic features and the embeddings together.
     """
     return (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_bimodal.py'))}"
+        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_tcoarse_bi.py'))}"
         f" -df {merged_csv}"
         f" -emb {embeddings_h5}"
         f" -m {shlex.quote(str(model))}"

@@ -35,14 +35,14 @@ LAYOUT = [
     ("StructureMetadata", "structureMetadataBlock", 400.0, 200.0),
     ("Similarities", "similaritiesBlock", 760.0, 40.0),
     ("Embeddings", "embeddingsBlock", 760.0, 280.0),
-    ("PredictorESMC", "predictorESMCBlock", 1120.0, 280.0),
+    ("PredictorSeq", "predictorSeqBlock", 1120.0, 280.0),
     ("PyDockEnergies", "pydockEnergiesBlock", 400.0, 520.0),
     ("ContactMaps", "contactMapsBlock", 400.0, 720.0),
     ("PairwiseDockQ", "pairwiseDockQBlock", 400.0, 920.0),
     ("EnergeticScorer", "energeticScorerBlock", 760.0, 720.0),
     ("MergeEnergies", "mergeEnergiesBlock", 1120.0, 580.0),
-    ("PredictorTCoaRse", "predictorTCoaRseBlock", 1480.0, 500.0),
-    ("PredictorBimodal", "predictorBimodalBlock", 1480.0, 720.0),
+    ("PredictorStr", "predictorStrBlock", 1480.0, 500.0),
+    ("PredictorBi", "predictorBiBlock", 1480.0, 720.0),
 ]
 
 # (origin module, output id, destination module, input id)
@@ -58,15 +58,15 @@ CONNECTIONS = [
     ("CopyModels", "pdb_dir", "EnergeticScorer", "pdb_dir"),
     ("StructureMetadata", "metadata_csv", "Similarities", "metadata_csv"),
     ("StructureMetadata", "metadata_csv", "Embeddings", "metadata_csv"),
-    ("StructureMetadata", "metadata_csv", "PredictorESMC", "metadata_csv"),
+    ("StructureMetadata", "metadata_csv", "PredictorSeq", "metadata_csv"),
     ("StructureMetadata", "metadata_csv", "MergeEnergies", "metadata_csv"),
-    ("Embeddings", "embeddings_h5", "PredictorESMC", "embeddings_h5"),
-    ("Embeddings", "embeddings_h5", "PredictorBimodal", "embeddings_h5"),
+    ("Embeddings", "embeddings_h5", "PredictorSeq", "embeddings_h5"),
+    ("Embeddings", "embeddings_h5", "PredictorBi", "embeddings_h5"),
     ("ContactMaps", "cm_dir", "EnergeticScorer", "cm_dir"),
     ("EnergeticScorer", "energies_csv", "MergeEnergies", "energies_csv"),
     ("PyDockEnergies", "pydock_tar", "MergeEnergies", "pydock_tar"),
-    ("MergeEnergies", "merged_csv", "PredictorTCoaRse", "merged_csv"),
-    ("MergeEnergies", "merged_csv", "PredictorBimodal", "merged_csv"),
+    ("MergeEnergies", "merged_csv", "PredictorStr", "merged_csv"),
+    ("MergeEnergies", "merged_csv", "PredictorBi", "merged_csv"),
 ]
 
 

@@ -44,7 +44,7 @@ from tcoarse_steps import (  # type: ignore
     merge_energies_command,
     pairwise_dockq_command,
     parse_pydock_modules,
-    predictor_tcoarse_command,
+    predictor_str_command,
     pydock_command,
     scorer_chain_map,
     structure_metadata_command,
@@ -60,7 +60,7 @@ from tcoarse_utils import (  # type: ignore
     pydock_sif,
     python_exec,
     show_results,
-    tcoarse_model,
+    str_model,
     variable_or,
 )
 
@@ -357,7 +357,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     )
 
     config = _write_pydock_config(block, pdb_dir)
-    model = _setting(block, "model", model_variable, None) or tcoarse_model(block)
+    model = _setting(block, "model", model_variable, None) or str_model(block)
 
     total = 8
 
@@ -392,7 +392,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
         block, energies_csv, metadata_csv, pydock_tar, merged_csv
     )
 
-    predictor = predictor_tcoarse_command(block, merged_csv, predictions, str(model))
+    predictor = predictor_str_command(block, merged_csv, predictions, str(model))
 
     steps = [
         ("Copy Models", copy_models),

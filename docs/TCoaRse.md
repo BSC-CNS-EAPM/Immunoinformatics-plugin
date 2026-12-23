@@ -90,12 +90,12 @@ installation folder and is there for non-standard layouts.
 | Scripts folder | no | `<root>/scripts` |
 | Src folder | no | `<root>/src` |
 | pyDock folder | no | `<root>/pydock` |
-| TCoaRse model | no | `<root>/pretrained_models/tcoarse.json` |
-| Bimodal model | no | `<root>/pretrained_models/bimodal.json` |
-| ESMC model | no | `<root>/pretrained_models/esmc.json` |
+| TCoaRse model | no | `<root>/pretrained_models/tcoarse_str.json` |
+| Bimodal model | no | `<root>/pretrained_models/tcoarse_bi.json` |
+| ESMC model | no | `<root>/pretrained_models/tcoarse_seq.json` |
 | Quality classifier | no | `<root>/pretrained_models/rf_quality.pkl` |
-| Statistical potentials folder | no | `<root>/pretrained_models/potential` |
-| AF3 training CSV | no | `<root>/data/af3_training.csv` |
+| Statistical potentials folder | no | `<root>/pretrained_models/potentials/pot_7` |
+| AF3 training CSV | no | `<root>/data/metadata_af3_training_tcrpmhc.csv` |
 | AF3 training PDBs folder | no | `<root>/data/pdbs` |
 
 **Give the python executable as an absolute path inside the environment**
@@ -292,9 +292,9 @@ Generates ESMC embeddings of the TCR–pMHC sequences. The only GPU step.
 Predicts binding from the embeddings alone — no structural or energetic
 features.
 
-- **Runs** `predictor_esmc.py`
+- **Runs** `predictor_tcoarse_seq.py`
 - **Inputs** — *Metadata CSV*, *Embeddings*
-- **Variables** — *Model* (overrides the configured `esmc.json`), *Show results*
+- **Variables** — *Model* (overrides the configured `tcoarse_seq.json`), *Show results*
 - **Outputs** — *ESMC predictions* → `<name>_esmc_predictions.csv`
 
 ### pyDock Energies · `tcoarse_pydock`
@@ -361,18 +361,18 @@ and the metadata into the feature table the predictors expect.
 
 Predicts binding from the merged energetic features.
 
-- **Runs** `predictor_tcoarse.py`
+- **Runs** `predictor_tcoarse_str.py`
 - **Inputs** — *Merged features*
-- **Variables** — *Model* (overrides `tcoarse.json`), *Show results* (on)
+- **Variables** — *Model* (overrides `tcoarse_str.json`), *Show results* (on)
 - **Outputs** — *TCoaRse predictions* → `<name>_tcoarse_predictions.csv`
 
 ### Bimodal Predictor · `tcoarse_predictor_bimodal`
 
 Predicts binding combining the energetic features with the ESMC embeddings.
 
-- **Runs** `predictor_bimodal.py`
+- **Runs** `predictor_tcoarse_bi.py`
 - **Inputs** — *Merged features*, *Embeddings*
-- **Variables** — *Model* (overrides `bimodal.json`), *Show results* (on)
+- **Variables** — *Model* (overrides `tcoarse_bi.json`), *Show results* (on)
 - **Outputs** — *Bimodal predictions* → `<name>_bimodal_predictions.csv`
 
 ---
