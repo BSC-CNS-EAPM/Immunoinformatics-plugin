@@ -1,8 +1,8 @@
 """
 Configuration for the TCoaRse blocks.
 
-The TCoaRse blocks are a Horus port of the `tcoarse_prediction.nf` Nextflow
-pipeline (https://github.com/BSC-CNS-EAPM/TCoaRse-nf). Every path that the
+The TCoaRse blocks are a Horus port of TCoaRse's `inference.nf` Nextflow
+pipeline (https://github.com/Alexasparis/TCoaRse). Every path that the
 pipeline resolved through `${projectDir}` is configured here.
 
 Only the "TCoaRse installation folder" is mandatory: the rest of the paths are
@@ -15,7 +15,7 @@ tcoarse_dir_variable = PluginVariable(
     id="tcoarse_dir",
     name="TCoaRse installation folder",
     description=(
-        "Path to the TCoaRse-nf checkout. All the other paths default to this "
+        "Path to the TCoaRse checkout. All the other paths default to this "
         "folder (scripts/, src/, pretrained_models/, data/, pydock/)."
     ),
     type=VariableTypes.FOLDER,
@@ -90,7 +90,7 @@ tcoarse_pydock_dir_variable = PluginVariable(
 tcoarse_model_variable = PluginVariable(
     id="tcoarse_model",
     name="TCoaRse model",
-    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse.json",
+    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse_str.json",
     type=VariableTypes.FILE,
     allowedValues=["json"],
     placeholder="Optional",
@@ -99,7 +99,7 @@ tcoarse_model_variable = PluginVariable(
 tcoarse_bimodal_model_variable = PluginVariable(
     id="tcoarse_bimodal_model",
     name="Bimodal model",
-    description="Overrides <TCoaRse folder>/pretrained_models/bimodal.json",
+    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse_bi.json",
     type=VariableTypes.FILE,
     allowedValues=["json"],
     placeholder="Optional",
@@ -108,9 +108,22 @@ tcoarse_bimodal_model_variable = PluginVariable(
 tcoarse_esmc_model_variable = PluginVariable(
     id="tcoarse_esmc_model",
     name="ESMC model",
-    description="Overrides <TCoaRse folder>/pretrained_models/esmc.json",
+    description="Overrides <TCoaRse folder>/pretrained_models/tcoarse_seq.json",
     type=VariableTypes.FILE,
     allowedValues=["json"],
+    placeholder="Optional",
+)
+
+tcoarse_esmc_weights_variable = PluginVariable(
+    id="tcoarse_esmc_weights",
+    name="ESMC weights folder",
+    description=(
+        "Folder holding the ESMC-6B weights. TCoaRse hardcodes a bsc72 path "
+        "and otherwise downloads the model from the Hugging Face hub, which a "
+        "compute node without internet cannot do. Leave it empty to use the "
+        "path TCoaRse was installed with."
+    ),
+    type=VariableTypes.FOLDER,
     placeholder="Optional",
 )
 
@@ -126,7 +139,7 @@ tcoarse_quality_model_variable = PluginVariable(
 tcoarse_potential_dir_variable = PluginVariable(
     id="tcoarse_potential_dir",
     name="Statistical potentials folder",
-    description="Overrides <TCoaRse folder>/pretrained_models/potential",
+    description="Overrides <TCoaRse folder>/pretrained_models/potentials/pot_7",
     type=VariableTypes.FOLDER,
     placeholder="Optional",
 )
@@ -136,7 +149,7 @@ tcoarse_af3_training_variable = PluginVariable(
     name="AF3 training CSV",
     description=(
         "Reference set used to compute the similarity of the new predictions. "
-        "Overrides <TCoaRse folder>/data/af3_training.csv"
+        "Overrides <TCoaRse folder>/data/metadata_af3_training_tcrpmhc.csv"
     ),
     type=VariableTypes.FILE,
     allowedValues=["csv"],
@@ -220,6 +233,7 @@ tcoarseConfig = PluginConfig(
         tcoarse_model_variable,
         tcoarse_bimodal_model_variable,
         tcoarse_esmc_model_variable,
+        tcoarse_esmc_weights_variable,
         tcoarse_quality_model_variable,
         tcoarse_potential_dir_variable,
         tcoarse_af3_training_variable,

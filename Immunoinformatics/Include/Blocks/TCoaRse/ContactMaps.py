@@ -1,7 +1,7 @@
 """
 Contact maps of the TCR-pMHC models.
 
-Port of the `contact_maps` process of tcoarse_prediction.nf.
+Port of the `CONTACT_MAPS` process of inference.nf.
 """
 
 
@@ -52,18 +52,7 @@ chain_map_variable = PluginVariable(
     name="Chain map",
     description="Chain mapping (TCRa:TCRb:peptide:MHC...).",
     type=VariableTypes.STRING,
-    defaultValue="D:E:C:B:A",
-)
-
-not_experimental_variable = PluginVariable(
-    id="not_experimental",
-    name="Predicted structures",
-    description=(
-        "The structures are predicted (AlphaFold3) instead of experimental. "
-        "Keep it enabled for the standard pipeline."
-    ),
-    type=VariableTypes.BOOLEAN,
-    defaultValue=True,
+    defaultValue="D:E:C:A:B",
 )
 
 
@@ -81,9 +70,8 @@ def initial_contact_maps(block: SlurmBlock):
         block,
         pdb_dir,
         cm_dir,
-        str(variable_or(block, chain_map_variable, "D:E:C:B:A")),
+        str(variable_or(block, chain_map_variable, "D:E:C:A:B")),
         job_cpus(block),
-        bool(variable_or(block, not_experimental_variable, True)),
     )
 
     block.extraData["cm_dir"] = cm_dir
@@ -114,7 +102,7 @@ contactMapsBlock = SlurmBlock(
     initialAction=initial_contact_maps,
     finalAction=final_contact_maps,
     inputs=[pdb_dir_variable],
-    variables=BSC_JOB_VARIABLES + [chain_map_variable, not_experimental_variable],
+    variables=BSC_JOB_VARIABLES + [chain_map_variable],
     outputs=[cm_dir_output],
     category=TCOARSE_CATEGORY,
     color=TCOARSE_COLOR,

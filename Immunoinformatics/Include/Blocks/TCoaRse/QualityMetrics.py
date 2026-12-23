@@ -1,15 +1,13 @@
 """
 Quality metrics of the AlphaFold3 models (pDockQ, pDockQ2, ipSAE, PAE...).
 
-Port of the `process_folder` process of tcoarse_prediction.nf.
+Port of the `CONFIDENCE` process of inference.nf.
 """
-
-import os
-import shlex
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
+from tcoarse_steps import quality_metrics_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
@@ -18,10 +16,7 @@ from tcoarse_utils import (  # type: ignore
     finish,
     job_cpus,
     launch,
-    python_exec,
     required_input,
-    script_path,
-    src_dir,
     variable_or,
 )
 
@@ -31,7 +26,11 @@ from tcoarse_utils import (  # type: ignore
 af3_dir_variable = PluginVariable(
     id="af3_dir",
     name="AF3 outputs",
-    description="Folder with the AlphaFold3 predictions (not uploaded).",
+    description=(
+        "Folder with the predicted structures, in any of the three layouts "
+        "TCoaRse detects (local AlphaFold3, AlphaFold Server, or plain PDB "
+        "files). Not uploaded."
+    ),
     type=VariableTypes.FOLDER,
     required=True,
 )
@@ -95,27 +94,17 @@ def initial_quality_metrics(block: SlurmBlock):
     prefix = output_prefix(block)
 
     metrics_csv = f"{prefix}_metrics.csv"
-    src = src_dir(block)
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'process_folder.py'))}"
-        f" {shlex.quote(af3_dir)}"
-        f" --output {metrics_csv}"
-        f" --threshold {int(variable_or(block, threshold_variable, 70))}"
-        f" --workers {job_cpus(block)}"
-        f" --seed-workers {int(variable_or(block, seed_workers_variable, 4))}"
-        f" --pdockq-script {shlex.quote(os.path.join(src, 'pdockq.py'))}"
-        f" --pdockq2-script {shlex.quote(os.path.join(src, 'pdockq2_pae.py'))}"
-        # The Nextflow pipeline passed a file here, but process_folder.py joins
-        # "ipsae.py" to this value, so it must be the folder holding the script.
-        f" --ipsae-scripts-dir {shlex.quote(src)}"
+    command = quality_metrics_command(
+        block,
+        af3_dir,
+        metrics_csv,
+        int(variable_or(block, threshold_variable, 70)),
+        job_cpus(block),
+        int(variable_or(block, seed_workers_variable, 4)),
+        bool(variable_or(block, fast_variable, False)),
+        bool(variable_or(block, verbose_variable, False)),
     )
-
-    if variable_or(block, fast_variable, False):
-        command += " --fast"
-
-    if variable_or(block, verbose_variable, False):
-        command += " --verbose"
 
     block.extraData["metrics_csv"] = metrics_csv
 

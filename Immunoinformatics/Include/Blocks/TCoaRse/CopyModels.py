@@ -1,7 +1,7 @@
 """
 Gather the best AlphaFold3 models into a single folder of merged PDBs.
 
-Port of the `cp_models` process of tcoarse_prediction.nf.
+Port of the `COLLECT_PDBS` process of inference.nf.
 """
 
 

@@ -1,15 +1,16 @@
 # TCoaRse blocks
 
-TCoaRse predicts **TCR–pMHC binding** from AlphaFold3 models of the complex. It
-scores each model three ways — from its coarse-grained + pyDock energies, from
-ESMC sequence embeddings, and from both combined — and reports how reliable each
-model is (quality tier, convergence between seeds, similarity to the training
-set).
+TCoaRse predicts **TCR–pMHC binding** from predicted structures of the complex.
+It scores each model from its coarse-grained and pyDock energies, from ESMC
+sequence embeddings, or from both combined, and can report how reliable each
+model is.
 
 These blocks are a Horus port of
-[TCoaRse-nf](https://github.com/BSC-CNS-EAPM/TCoaRse-nf)'s
-`tcoarse_prediction.nf`: one block per Nextflow process, same scripts, same
-outputs.
+[TCoaRse](https://github.com/Alexasparis/TCoaRse)'s `inference.nf`: one block per
+process, the same scripts and the same outputs. **What the pipeline does, and
+why, is documented in that repository** — this page covers the plugin: what each
+block takes, what it writes, and what had to be done differently to run it from
+Horus.
 
 ---
 
@@ -17,29 +18,62 @@ outputs.
 
 | What | Why | Note |
 |---|---|---|
-| A TCoaRse-nf checkout | holds `scripts/`, `src/`, `pydock/`, `pretrained_models/`, `data/` | on the machine that runs the jobs |
+| A TCoaRse checkout | holds `scripts/`, `src/`, `pydock/`, `pretrained_models/`, `data/` | on the machine that runs the jobs |
 | A python environment with the TCoaRse dependencies | torch, transformers, DockQ, tcrdist, anarci, h5py, Levenshtein, joblib… | **not** installed by the plugin |
-| The pyDock Singularity image | only for the *pyDock Energies* block | e.g. `pydock3_cythonize_20260622.sif` |
-| A folder of AlphaFold3 outputs | the input of the pipeline | one subfolder per complex |
+| `pdb-tools` **on the PATH** | *Quality Metrics* and *Replica Consensus* only | see below — this one is easy to miss |
+| The pyDock Singularity image | only for the *pyDock Energies* block | ships as `pydock/pydock.sif` in the checkout; the setting overrides it |
+| A folder of predicted structures | the input of the pipeline | any of the three layouts below |
 | A GPU | only for *ESMC Embeddings* with `device = cuda` | CPU works, slower |
 
 The heavy scientific stack is deliberately kept out of `plugin.meta`: the blocks
 shell out to the TCoaRse scripts instead of importing them, so you point the
 plugin at an environment that already works.
 
-### Expected AF3 outputs layout
+**Why `pdb-tools` has its own row.** Every other dependency is *imported* by a
+script, so a missing one shows up as an ImportError naming the package.
+`pw_sim.py` and `process_folder.py` instead pipe PDB files through its
+command-line programs (`pdb_selchain`, `pdb_chain`, `pdb_reres`,
+`pdb_delhetatm`), calling them by bare name. An environment without it fails
+with `returned non-zero exit status 127` — the shell's "command not found" —
+naming a *program*, from inside a worker thread, which is considerably harder to
+read back to a missing package.
+
+The blocks already put the interpreter's `bin/` on the job's `PATH`, so these
+programs resolve without the environment being activated, on a cluster and
+locally alike. That handles *where* they are, not *whether* they are installed:
+`devtools/tcoarse-env.yml` had omitted the package, and an environment built
+from it could not run those two analyses. A run using neither is unaffected.
+
+### Accepted input layouts
+
+TCoaRse detects the layout itself, so there is nothing to select. Three are
+accepted, and a folder may even mix them.
+
+**A local AlphaFold3 run** — one folder per complex:
 
 ```
-examples/                     <- this folder is what you select
+test_af3/                     <- this folder is what you select
 ├── tcr_17/
-│   ├── tcr_17_model.cif
-│   ├── tcr_17_confidences.json
-│   ├── tcr_17_summary_confidences.json
-│   ├── seed-678364767_sample-0/
+│   ├── seed-444247451_sample-0/
+│   │   ├── tcr_17_..._model.cif
+│   │   └── tcr_17_..._confidences.json
 │   └── …
 ├── tcr_18/
 └── …
 ```
+
+**An AlphaFold Server download** — the `*_model_N.cif` files with their
+`*_job_request.json`, either in one folder or one folder per job. These are
+converted to the layout above before anything else runs, in `af3_staging/`
+inside the flow folder.
+
+**A plain folder of PDB files**, named `<tcr_id>_<model_number>.pdb`. The model
+number is the integer after the **last** underscore, so `TCR_12_A_3.pdb` is
+model 3 of TCR `TCR_12_A`. Several models per TCR, or a single one, both work.
+
+The three example sets of the TCoaRse checkout,
+`examples/inference/test_af3`, `test_af3_server` and `test_pdbs`, are the same
+models in each of the three layouts.
 
 Every result file is prefixed with the **name of the flow**, sanitized into
 something usable as a filename: a flow named `examples` writes
@@ -82,7 +116,7 @@ installation folder and is there for non-standard layouts.
 
 | Field | Required | Default / example |
 |---|---|---|
-| **TCoaRse installation folder** | yes | `/gpfs/projects/bsc72/…/TCoaRse-nf` |
+| **TCoaRse installation folder** | yes | `/gpfs/projects/bsc72/…/TCoaRse` |
 | **TCoaRse python executable** | recommended | `…/conda_envs/tcoarse/bin/python` |
 | **Cluster conda environment** | cluster only | `/gpfs/projects/bsc72/conda_envs/tcoarse` → `source activate …` in the job |
 | **Cluster modules** | cluster only | `bsc/1.0, anaconda, singularity` (add `cuda/12.6` for embeddings) |
@@ -90,12 +124,13 @@ installation folder and is there for non-standard layouts.
 | Scripts folder | no | `<root>/scripts` |
 | Src folder | no | `<root>/src` |
 | pyDock folder | no | `<root>/pydock` |
-| TCoaRse model | no | `<root>/pretrained_models/tcoarse.json` |
-| Bimodal model | no | `<root>/pretrained_models/bimodal.json` |
-| ESMC model | no | `<root>/pretrained_models/esmc.json` |
+| TCoaRse model | no | `<root>/pretrained_models/tcoarse_str.json` |
+| Bimodal model | no | `<root>/pretrained_models/tcoarse_bi.json` |
+| ESMC model | no | `<root>/pretrained_models/tcoarse_seq.json` |
 | Quality classifier | no | `<root>/pretrained_models/rf_quality.pkl` |
-| Statistical potentials folder | no | `<root>/pretrained_models/potential` |
-| AF3 training CSV | no | `<root>/data/af3_training.csv` |
+| ESMC weights folder | no | the path TCoaRse hardcodes (`/gpfs/projects/bsc72/weights/ESMC-6B`) |
+| Statistical potentials folder | no | `<root>/pretrained_models/potentials/pot_7` |
+| AF3 training CSV | no | `<root>/data/metadata_af3_training_tcrpmhc.csv` |
 | AF3 training PDBs folder | no | `<root>/data/pdbs` |
 
 **Give the python executable as an absolute path inside the environment**
@@ -104,11 +139,14 @@ MareNostrum; an absolute interpreter works everywhere, including local runs.
 
 ### 3.2 Per-block job settings
 
-Each block carries the shared BSC Slurm variables:
+Each block carries the shared Slurm variables:
 
 | Variable | Meaning |
 |---|---|
-| **Partition** | `gp_bscls`, `gp_debug`, `acc_bscls`, `acc_debug`, … |
+| **Partition** | Free text. On MareNostrum this is the QoS (`gp_bscls`, `gp_debug`, `acc_bscls`, `acc_debug`); elsewhere the SLURM partition |
+| **QoS** | Optional, for a cluster that wants it apart from the partition. Empty on MareNostrum |
+| **Account** | Optional `--account`. Empty uses your user's default; on MareNostrum, `bsc72` |
+| **Walltime** | Optional `HH:MM:SS`. Empty lets the cluster apply its default, which on MareNostrum is the queue's cap |
 | **CPUs** | tasks requested; running locally, how many jobs run in parallel |
 | **CPUs per task** | CPUs of the task — **this is what sets `--workers`** in the scripts |
 | **GPUs** | *ESMC Embeddings* only: `--gres gpu:N`, needs an `acc_*` partition |
@@ -122,6 +160,14 @@ script's own default.
 
 Select the remote per block with the usual Horus block remote selector; `Local`
 runs everything on the machine hosting Horus.
+
+**On a cluster other than MareNostrum.** The launcher recognises the BSC
+machines by hostname and builds their jobs through `bsc_calculations`, which
+carries each machine's conventions. Any other host gets a plain `sbatch` job
+array built from the settings above — one array task per job, dispatching on
+`SLURM_ARRAY_TASK_ID`. Only the paths in the configuration are then
+machine-specific, and *Check Setup* reports which of them the machine can see.
+This path has not yet been run against a non-BSC cluster.
 
 ---
 
@@ -139,12 +185,12 @@ flowchart LR
     CM --> SIM[AF3 Similarities]
     CM --> PD[pyDock Energies]
     CM --> CMAP[Contact Maps]
-    CM --> PDQ[Pairwise DockQ]
+    CM --> PDQ[Replica Consensus]
     CM --> ES[Energetic Scorer]
 
     SM --> SIM
     SM --> EMB[ESMC Embeddings]
-    SM --> PE[ESMC Predictor]
+    SM --> PE[Sequence Predictor]
     SM --> ME[Merge Energies]
 
     EMB --> PE
@@ -154,7 +200,7 @@ flowchart LR
     ES --> ME
     PD --> ME
 
-    ME --> PT[TCoaRse Predictor]
+    ME --> PT[Structure Predictor]
     ME --> PB
 ```
 
@@ -167,7 +213,7 @@ Read as four branches off the AF3 predictions:
 2. **Structures** — *Copy Models* turns the AF3 output tree into one merged PDB
    per model, and *Structure Metadata* reads the TCR/peptide/MHC sequences back
    out of those structures. Everything downstream hangs off these two.
-3. **Sequence** — *ESMC Embeddings* → *ESMC Predictor*. A prediction from
+3. **Sequence** — *ESMC Embeddings* → *Sequence Predictor*. A prediction from
    sequence alone, no structure or energy involved. Useful as a baseline and as
    the second half of the bimodal model.
 4. **Energy** — *Contact Maps* → *Energetic Scorer* (coarse-grained potentials)
@@ -177,12 +223,52 @@ Read as four branches off the AF3 predictions:
 
 Two side branches produce diagnostics rather than predictions: *AF3
 Similarities* (how close the new complexes are to the training set — a near
-duplicate makes an optimistic prediction) and *Pairwise DockQ* (how much the
+duplicate makes an optimistic prediction) and *Replica Consensus* (how much the
 seeds of one complex agree with each other).
 
-The three predictors are independent: you can run only the sequence branch
-(cheap, no pyDock, no structures beyond `Copy Models` + `Structure Metadata`) or
-only the energy branch. The preset wires all of them.
+The three predictors are independent, and the all-in-one block takes a *Models*
+setting saying which to run — any combination of `str`, `seq` and `bi`,
+comma separated, all three by default. What runs follows from it:
+
+| Models | What runs |
+| --- | --- |
+| `seq` | metadata, embeddings, sequence predictor — no pyDock, no structures |
+| `str` | the structural branch and the structure predictor — no GPU step |
+| `bi` | both branches: the bimodal predictor reads the features and the embeddings together |
+| `str,bi` | the structural branch once, then both predictors |
+
+An unknown name is refused before anything is submitted. The preset wires all
+three predictors as separate blocks instead.
+
+Three analyses are **off by default** and each is a switch of its own:
+
+| Setting | What it adds | Needs |
+| --- | --- | --- |
+| *Structural quality assessment* | pDockQ, pDockQ2, ipSAE and the PAE metrics, then a quality tier per model | the AlphaFold confidence files |
+| *Similarity to the training complexes* | TCRdist, Smith-Waterman and Levenshtein in sequence, DockQ in structure | — |
+| *Replica consensus* | pairwise DockQ between the models of each TCR | — |
+
+### Bringing your own models
+
+Each classifier, the potentials folder and the embeddings may be supplied per
+run, in any combination; anything left out falls back to what the installation
+is configured with. Supplying the embeddings skips the ESMC step, which is the
+only one that wants a GPU.
+
+The **contact threshold** is tied to the potentials: the folders are named
+after the threshold they were fitted at (`pot_7` is the 7 Å one), and
+`inference.nf` hardcodes `-t 7` to match the `pot_7` it ships. So it is only
+editable when a potentials folder is supplied **together with** a structure or
+a bimodal classifier — the two that read contacts. A sequence classifier reads
+none, so it does not unlock the field, and asking anyway is refused with the
+reason rather than quietly scoring with a mismatched threshold.
+
+The quality assessment is the only one with a prerequisite: its metrics come
+from the confidence JSONs, so it cannot run on a plain folder of PDB files.
+The pipeline looks for those files on the machine that will run the jobs and
+refuses the run if there are none, rather than letting the step fail. When it
+is on, the quality table is also what the scores are combined with, through
+*Quality metric* (`ipsae_d0chn` by default).
 
 ### Running the preset
 
@@ -216,6 +302,20 @@ machine that will run the jobs and passes it downstream.
 - **Variables** — *AF3 outputs folder*
 - **Outputs** — *AF3 outputs* (folder)
 - Not a job: it only runs `ls` over the selected folder on the remote.
+
+### Check Setup · `tcoarse_check_setup`
+
+Looks for the TCoaRse checkout, the python and every model file on the machine
+that runs the jobs, and reports what it found. Nothing is queued and nothing is
+uploaded, so it is cheap to run first on a machine the plugin has not been used
+on before.
+
+- **Inputs** — none
+- **Outputs** — *Setup report* → `tcoarse_setup.txt`
+- Fails only when the checkout, the python or the scripts are missing: those
+  stop everything. A missing classifier, potential or pyDock image is reported
+  against the step that needs it, since a run that does not use that step is
+  unaffected.
 
 ### Quality Metrics · `tcoarse_quality_metrics`
 
@@ -287,14 +387,14 @@ Generates ESMC embeddings of the TCR–pMHC sequences. The only GPU step.
 - Keep *Disable torch.compile* on unless you know compilation works in your
   environment — it otherwise tends to stall.
 
-### ESMC Predictor · `tcoarse_predictor_esmc`
+### Sequence Predictor · `tcoarse_predictor_esmc`
 
 Predicts binding from the embeddings alone — no structural or energetic
 features.
 
-- **Runs** `predictor_esmc.py`
+- **Runs** `predictor_tcoarse_seq.py`
 - **Inputs** — *Metadata CSV*, *Embeddings*
-- **Variables** — *Model* (overrides the configured `esmc.json`), *Show results*
+- **Variables** — *Model* (overrides the configured `tcoarse_seq.json`), *Show results*
 - **Outputs** — *ESMC predictions* → `<name>_esmc_predictions.csv`
 
 ### pyDock Energies · `tcoarse_pydock`
@@ -318,19 +418,17 @@ scorer.
 
 - **Runs** `contact_maps.py`
 - **Inputs** — *PDB folder*
-- **Variables** — *Chain map* (`D:E:C:B:A`), *Predicted structures* (on)
+- **Variables** — *Chain map* (`D:E:C:A:B`)
 - **Outputs** — *Contact maps folder* → `<name>_cm/`
-- *Predicted structures* is the script's `-notexp`: keep it on for AlphaFold3
-  models, turn it off for experimental structures.
 
-### Pairwise DockQ · `tcoarse_pairwise_dockq`
+### Replica Consensus · `tcoarse_pairwise_dockq`
 
 DockQ between the different models of the same complex — a convergence measure
 of the prediction. A diagnostic branch, nothing consumes it downstream.
 
 - **Runs** `pw_sim.py`
 - **Inputs** — *PDB folder*
-- **Outputs** — *Pairwise DockQ* → `<name>_pairwise_dockq.csv`
+- **Outputs** — *Replica consensus* → `<name>_pairwise_dockq.csv`
 
 ### Energetic Scorer · `tcoarse_energetic_scorer`
 
@@ -340,10 +438,11 @@ statistical potentials.
 - **Runs** `energetic_scorer.py`
 - **Inputs** — *Contact maps folder*, *PDB folder*
 - **Variables** — *Chain map* (`D:E:C:A:B`), *Contact threshold* (7 Å),
-  *IO workers* (8), *Predicted structures* (on)
+  *IO workers* (8)
 - **Outputs** — *TCoaRse energies* → `<name>_tcoarse_energies.csv`
-- Note the chain map default differs from *Contact Maps* — that mirrors the
-  defaults of the two scripts.
+- The chain map is `tcra:tcrb:peptide:mhc:b2m`, the same order *Contact Maps*
+  takes. The script's `-chains` help text advertises the reverse order; it is
+  wrong, and following it zeroes every TCR-MHC and peptide-MHC contact.
 
 ### Merge Energies · `tcoarse_merge_energies`
 
@@ -357,23 +456,44 @@ and the metadata into the feature table the predictors expect.
 - Wiring *Metrics CSV* adds the quality metrics as extra columns. The Nextflow
   pipeline never did this; the underlying script supports it.
 
-### TCoaRse Predictor · `tcoarse_predictor_tcoarse`
+### Structure Predictor · `tcoarse_predictor_tcoarse`
 
 Predicts binding from the merged energetic features.
 
-- **Runs** `predictor_tcoarse.py`
+- **Runs** `predictor_tcoarse_str.py`
 - **Inputs** — *Merged features*
-- **Variables** — *Model* (overrides `tcoarse.json`), *Show results* (on)
+- **Variables** — *Model* (overrides `tcoarse_str.json`), *Show results* (on)
 - **Outputs** — *TCoaRse predictions* → `<name>_tcoarse_predictions.csv`
 
 ### Bimodal Predictor · `tcoarse_predictor_bimodal`
 
 Predicts binding combining the energetic features with the ESMC embeddings.
 
-- **Runs** `predictor_bimodal.py`
+- **Runs** `predictor_tcoarse_bi.py`
 - **Inputs** — *Merged features*, *Embeddings*
-- **Variables** — *Model* (overrides `bimodal.json`), *Show results* (on)
+- **Variables** — *Model* (overrides `tcoarse_bi.json`), *Show results* (on)
 - **Outputs** — *Bimodal predictions* → `<name>_bimodal_predictions.csv`
+
+### Final Output · `tcoarse_final_output`
+
+Collects the predictions and whichever analyses were run into one folder of
+deliverables. Everything but the metadata and one prediction file is optional:
+connect what the run produced and the rest is left off.
+
+- **Runs** `generate_final_output.py`
+- **Inputs** — *Metadata CSV* (required) and, each optional, the *Structure*,
+  *Sequence* and *Bimodal predictions*, *Merged features*, *Quality metrics*,
+  *Replica consensus*, *Sequence* and *Structure similarities*. At least one
+  of the three prediction tables is needed.
+- **Variables** — *Quality metric* (empty; needs the metrics table),
+  *Show results* (on)
+- **Outputs** — *TCoaRse predictions* → `final_results/tcoarse_predictions.csv`,
+  *Results folder* → `final_results/`
+
+The scores are always adjusted for coverage, as `inference.nf` does. Giving a
+*Quality metric* additionally combines each TCR's score with its best model by
+that column, which is why it needs the metrics table; the block refuses the
+metric without it rather than letting the job fail on argparse.
 
 ---
 
@@ -383,7 +503,34 @@ With *Show results* enabled, the predictor blocks load their CSV into the
 plugin's results page (the same table view the PredIG blocks use), so you can
 sort and filter the predictions without leaving Horus.
 
-All files land in the flow folder, prefixed with the flow name:
+### The all-in-one block
+
+A pipeline run separates the two halves, as `inference.nf` does with `--outdir`
+and `--results_dir`:
+
+```
+<flow folder>/
+├── final_results/                     <- the deliverables
+│   ├── tcoarse_predictions.csv        <- one row per TCR, a score per model
+│   ├── metadata.csv
+│   ├── model_quality_metrics.csv      <- with the quality assessment
+│   ├── replica_consensus_analysis.csv <- with the replica consensus
+│   ├── af3_similarity_analysis_*.csv  <- with the similarity analysis
+│   └── pydock_energies.csv
+├── results/                           <- the intermediates, deletable
+│   ├── <name>_pdb/, <name>_cm/, <name>_embeddings.h5, …
+│   └── af3_staging/                   <- converted AlphaFold Server models
+└── <name>_pipeline_status.tsv         <- which steps completed
+```
+
+*Delete the intermediates* removes `results/` once the deliverables are written,
+never before, and never on a failed step — which is exactly when you want what it
+holds. The status file stays either way, so a cleaned run still says how far it
+got.
+
+### The standalone blocks
+
+Each writes into the flow folder, prefixed with the flow name:
 
 | File | Produced by |
 |---|---|
@@ -393,36 +540,40 @@ All files land in the flow folder, prefixed with the flow name:
 | `<name>_metadata.csv` | Structure Metadata |
 | `sim_seq.csv`, `sim_str.csv` | AF3 Similarities |
 | `<name>_embeddings.h5` | ESMC Embeddings |
-| `<name>_esmc_predictions.csv` | ESMC Predictor |
+| `<name>_esmc_predictions.csv` | Sequence Predictor |
 | `<name>_pydock_ene.tar` | pyDock Energies |
 | `<name>_cm/` | Contact Maps |
-| `<name>_pairwise_dockq.csv` | Pairwise DockQ |
+| `<name>_pairwise_dockq.csv` | Replica Consensus |
 | `<name>_tcoarse_energies.csv` | Energetic Scorer |
 | `<name>_tcoarse_pydock_energies.csv` | Merge Energies |
-| `<name>_tcoarse_predictions.csv` | TCoaRse Predictor |
+| `<name>_tcoarse_predictions.csv` | Structure Predictor |
 | `<name>_bimodal_predictions.csv` | Bimodal Predictor |
 
 ---
 
-## 7. Differences with the Nextflow pipeline
+## 7. Differences with `inference.nf`
 
-- **`quality_tier` no longer overwrites the metrics CSV.** The pipeline declared
-  the same output filename for `process_folder` and `quality_tier`, so the
-  second overwrote the first in the results folder. The tiers now go to
-  `<name>_quality.csv`.
-- **ipSAE actually runs.** The pipeline passed `src/ipsae.py` to
-  `--ipsae-script`, but `process_folder.py` joins `ipsae.py` to that value, so
-  it looked for `…/ipsae.py/ipsae.py`. The block passes the `src/` folder.
-- **pyDock processes every chunk**, not only `chunk_000000`, its `config.yaml`
-  is generated rather than `sed`-patched (the shipped config no longer contains
-  the `__INPUT_DIR__` placeholders the pipeline substituted), and the
-  Singularity image is configurable instead of hardcoded to one GPFS path.
-- **`merge_energies` can take the metrics CSV**, which the pipeline never wired.
-- **Results are prefixed with the flow name**, not with the name of the AF3
-  outputs folder. Each process of the pipeline recovered `params.basename` from
-  the name of its input file; the flow name is known to every block without
-  carrying it along the chain. Name the flow after the dataset to reproduce the
-  Nextflow filenames.
+The science is TCoaRse's; this plugin only drives it. For what the pipeline
+does and why, read the [TCoaRse repository](https://github.com/Alexasparis/TCoaRse)
+and its `docs/inference.md` — this page does not restate them, and will not be
+kept in step with them.
+
+What differs is how the work is driven, and only in ways that affect what you
+get back:
+
+- **pyDock runs over every chunk.** The plugin generates its own `config.yaml`
+  and loops over the chunks, because `run_pydock.py` hardcodes `chunk_id = 0`
+  and writes its config into the installation folder, which a shared install
+  does not allow. The Singularity image is a setting rather than a fixed GPFS
+  path.
+- **Results are prefixed with the flow name**, not with the name of the input
+  folder. Name the flow after the dataset to get the filenames `inference.nf`
+  would produce.
+- **`merge_energies` can take the quality metrics**, which `inference.nf` does
+  not wire.
+- **The ESMC weights are a setting.** `src/config.py` hardcodes a `bsc72` path
+  and falls back to downloading the model from Hugging Face, which a compute
+  node cannot do.
 
 ---
 

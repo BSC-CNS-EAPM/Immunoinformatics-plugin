@@ -1,7 +1,7 @@
 """
 Extract the TCR / peptide / MHC sequences and annotations from the structures.
 
-Port of the `metadata_from_str` process of tcoarse_prediction.nf.
+Port of the `METADATA` process of inference.nf.
 """
 
 

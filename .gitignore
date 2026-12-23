@@ -149,3 +149,4 @@ Flows
 !Immunoinformatics/Flows/
 
 *.hp
+.gepeto/

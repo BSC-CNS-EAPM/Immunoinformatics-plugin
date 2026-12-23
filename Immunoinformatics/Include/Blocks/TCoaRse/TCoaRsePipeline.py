@@ -26,6 +26,10 @@ completes, so a failed run shows exactly how far it got.
 """
 
 import os
+import shlex
+
+# The threshold pot_7 was fitted at, which inference.nf hardcodes
+DEFAULT_ENERGY_THRESHOLD = 7
 import typing
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
@@ -38,15 +42,25 @@ from HorusAPI import (
 )
 
 from tcoarse_steps import (  # type: ignore
+    AF3_STAGING_DIR,
+    quality_metrics_command,
+    quality_tier_command,
+    similarities_command,
+    FINAL_OUTPUT_DIR,
+    embeddings_command,
+    final_output_command,
+    predictor_bi_command,
+    predictor_seq_command,
+    write_esmc_config,
     contact_maps_command,
     copy_models_command,
     energetic_scorer_command,
     merge_energies_command,
     pairwise_dockq_command,
     parse_pydock_modules,
-    predictor_tcoarse_command,
+    predictor_str_command,
     pydock_command,
-    scorer_chain_map,
+    checked_chain_map,
     structure_metadata_command,
     write_pydock_config,
 )
@@ -60,7 +74,12 @@ from tcoarse_utils import (  # type: ignore
     pydock_sif,
     python_exec,
     show_results,
-    tcoarse_model,
+    bi_model,
+    esmc_weights,
+    quality_model,
+    seq_model,
+    str_model,
+    tcoarse_root,
     variable_or,
 )
 
@@ -86,8 +105,10 @@ af3_dir_variable = PluginVariable(
     id="af3_dir",
     name="AF3 outputs",
     description=(
-        "Folder with the AlphaFold3 predictions. Overrides the folder set in "
-        "the setup page."
+        "Folder with the predicted structures, in any of the three layouts "
+        "TCoaRse detects (local AlphaFold3, AlphaFold Server, or plain PDB "
+        "files named <tcr_id>_<model_number>.pdb). Overrides the folder set "
+        "in the setup page."
     ),
     type=VariableTypes.FOLDER,
 )
@@ -95,10 +116,20 @@ af3_dir_variable = PluginVariable(
 # ==========================#
 # Outputs
 # ==========================#
+final_dir_output = PluginVariable(
+    id="final_dir",
+    name="Results folder",
+    description="Folder with every deliverable of the run.",
+    type=VariableTypes.FOLDER,
+)
+
 predictions_output = PluginVariable(
     id="predictions",
     name="TCoaRse predictions",
-    description="Immunogenicity probability of every TCR.",
+    description=(
+        "One row per TCR, with a score per model that was run, from "
+        "final_results/."
+    ),
     type=VariableTypes.FILE,
     allowedValues=["csv"],
 )
@@ -153,24 +184,177 @@ pdb_dir_output = PluginVariable(
 # ==========================#
 # Other variables
 # ==========================#
+outdir_variable = PluginVariable(
+    id="outdir",
+    name="Results folder",
+    description=(
+        "Where the deliverables go, inside the flow folder: the predictions "
+        "table and one CSV per analysis that ran."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="final_results",
+)
+
+results_dir_variable = PluginVariable(
+    id="results_dir",
+    name="Intermediates folder",
+    description=(
+        "Where the intermediates go, inside the flow folder: the PDBs, the "
+        "contact maps, the energies and the staged AlphaFold Server models. "
+        "Nothing downstream reads them once the run has finished."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="results",
+)
+
+clean_results_variable = PluginVariable(
+    id="clean_results",
+    name="Delete the intermediates",
+    description=(
+        "Remove the intermediates folder once the deliverables are written. "
+        "Keep it off while a run is still being debugged: it is what a failed "
+        "step leaves behind."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
+open_results_variable = PluginVariable(
+    id="open_results",
+    name="Show results",
+    description="Open the predictions table when the run finishes.",
+    type=VariableTypes.BOOLEAN,
+    defaultValue=True,
+)
+
+seq_model_variable = PluginVariable(
+    id="seq_model",
+    name="Sequence classifier",
+    description=(
+        "Overrides the sequence classifier for this run. Leave it empty to use "
+        "the one the installation is configured with."
+    ),
+    type=VariableTypes.FILE,
+    allowedValues=["json"],
+    placeholder="Optional",
+)
+
+bi_model_variable = PluginVariable(
+    id="bi_model",
+    name="Bimodal classifier",
+    description=(
+        "Overrides the bimodal classifier for this run. Leave it empty to use "
+        "the one the installation is configured with."
+    ),
+    type=VariableTypes.FILE,
+    allowedValues=["json"],
+    placeholder="Optional",
+)
+
+potential_variable = PluginVariable(
+    id="potential",
+    name="Statistical potentials",
+    description=(
+        "Overrides the potentials folder for this run. The folder is named "
+        "after its contact threshold (pot_7 is the 7 A one), so supplying one "
+        "is what makes the contact threshold below worth changing."
+    ),
+    type=VariableTypes.FOLDER,
+    placeholder="Optional",
+)
+
+embeddings_h5_variable = PluginVariable(
+    id="embeddings_h5",
+    name="Embeddings",
+    description=(
+        "Embeddings computed earlier. Supplying them skips the ESMC step, "
+        "which is the only one that wants a GPU."
+    ),
+    type=VariableTypes.FILE,
+    allowedValues=["h5"],
+    placeholder="Optional",
+)
+
+quality_variable = PluginVariable(
+    id="quality",
+    name="Structural quality assessment",
+    description=(
+        "Score every model with pDockQ, pDockQ2, ipSAE and the PAE based "
+        "metrics, and assign it a quality tier. Needs the AlphaFold confidence "
+        "files, so it cannot run on a plain folder of PDB files."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
+quality_metric_variable = PluginVariable(
+    id="quality_metric",
+    name="Quality metric",
+    description=(
+        "The column of the quality table to combine the scores with, taking "
+        "each TCR's best model."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="ipsae_d0chn",
+)
+
+similarity_variable = PluginVariable(
+    id="similarity",
+    name="Similarity to the training complexes",
+    description=(
+        "Compare every model with the AF3 TCR-pMHC complexes the predictors "
+        "were trained on, in sequence (TCRdist, Smith-Waterman, Levenshtein) "
+        "and in structure (DockQ)."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
+consensus_variable = PluginVariable(
+    id="consensus",
+    name="Replica consensus",
+    description=(
+        "Compare the models of each TCR with one another, to see how much the "
+        "replicas agree."
+    ),
+    type=VariableTypes.BOOLEAN,
+    defaultValue=False,
+)
+
+device_variable = PluginVariable(
+    id="device",
+    name="Embeddings device",
+    description=(
+        "Where to run the ESMC embeddings. 'cuda' needs the GPUs variable and "
+        "an 'acc_*' partition; 'cpu' works and is slower."
+    ),
+    type=VariableTypes.STRING_LIST,
+    allowedValues=["cuda", "cpu"],
+    defaultValue="cuda",
+)
+
+models_variable = PluginVariable(
+    id="models",
+    name="Models",
+    description=(
+        "Which predictors to run: any combination of 'str' (structure), 'seq' "
+        "(sequence) and 'bi' (bimodal), comma separated. 'bi' needs both "
+        "branches; 'seq' alone skips the structural steps entirely, and 'str' "
+        "alone skips the embeddings, the only step that wants a GPU."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="str,seq,bi",
+)
+
 chain_map_variable = PluginVariable(
     id="chain_map",
     name="Chain map",
     description=(
-        "Chain mapping, in the order contact_maps.py reads it "
-        "(TCRa:TCRb:peptide:B2M:MHC). It is converted for the energetic "
-        "scorer, which orders the last two the other way round."
+        "Chain mapping, as both contact_maps.py and energetic_scorer.py "
+        "read it: TCRa:TCRb:peptide:MHC:B2M."
     ),
     type=VariableTypes.STRING,
-    defaultValue="D:E:C:B:A",
-)
-
-not_experimental_variable = PluginVariable(
-    id="not_experimental",
-    name="Predicted structures",
-    description="The models are predictions, not experimental structures.",
-    type=VariableTypes.BOOLEAN,
-    defaultValue=True,
+    defaultValue="D:E:C:A:B",
 )
 
 energy_threshold_variable = PluginVariable(
@@ -292,6 +476,101 @@ def _af3_dir(block: SlurmBlock) -> str:
     return str(af3_dir)
 
 
+def _require_confidence_files(block: SlurmBlock, af3_dir: str) -> None:
+    """
+    Refuse the quality analysis when the input carries no confidence files.
+
+    inference.nf states this as "--quality requires --af3_dir": the metrics are
+    read from the AlphaFold confidence JSONs, which a plain folder of PDB files
+    does not have. The plugin takes one folder in any of the three layouts, so
+    it looks for the files themselves -- *_confidences.json from a local run,
+    *_full_data_*.json from an AlphaFold Server download.
+
+    The check runs on the machine that will run the jobs, and only when the
+    analysis was asked for.
+    """
+    found = block.remote.command(
+        f"find {shlex.quote(af3_dir)} -maxdepth 3 "
+        f"\\( -name '*confidences*.json' -o -name '*full_data*.json' \\) "
+        f"-print -quit"
+    )
+
+    if not str(found).strip():
+        raise Exception(
+            f"The structural quality assessment needs the AlphaFold confidence "
+            f"files, and none were found in '{af3_dir}'. A folder of PDB files "
+            f"has none: turn the assessment off, or point the pipeline at the "
+            f"AlphaFold output folder."
+        )
+
+
+def _checked_threshold(
+    block: SlurmBlock,
+    potential: typing.Optional[str],
+    own_str_model: typing.Optional[str],
+    own_bi_model: typing.Optional[str],
+) -> int:
+    """
+    The contact threshold, refused unless changing it means something.
+
+    The potentials are named after the threshold they were fitted at -- pot_7
+    is the 7 A one -- and inference.nf hardcodes `-t 7` to match the pot_7 it
+    ships. So the threshold is not free: it describes the potential. Changing
+    it is only meaningful when a potential is supplied together with a
+    classifier that reads contacts, which is the structure one or the bimodal
+    one. A sequence classifier reads no contacts at all.
+    """
+    threshold = int(_setting(
+        block, "energy_threshold", energy_threshold_variable, 7
+    ))
+
+    if threshold == DEFAULT_ENERGY_THRESHOLD:
+        return threshold
+
+    if not potential:
+        raise Exception(
+            f"The contact threshold is {threshold} and no potentials folder "
+            f"was supplied. The potentials are fitted at one threshold and "
+            f"named after it, so supply the matching folder, or leave the "
+            f"threshold at {DEFAULT_ENERGY_THRESHOLD}."
+        )
+
+    if not (own_str_model or own_bi_model):
+        raise Exception(
+            f"The contact threshold is {threshold}, but no structure or "
+            f"bimodal classifier was supplied. Only those two read the "
+            f"contacts the potentials score; a sequence classifier does not, "
+            f"so the threshold would change nothing. Supply the classifier "
+            f"trained with these potentials, or leave the threshold at "
+            f"{DEFAULT_ENERGY_THRESHOLD}."
+        )
+
+    return threshold
+
+
+def _models(block: SlurmBlock) -> typing.Set[str]:
+    """
+    The predictors to run, as inference.nf validates them.
+    """
+    raw = str(_setting(block, "models", models_variable, "str,seq,bi"))
+    models = {name.strip() for name in raw.split(",") if name.strip()}
+
+    unknown = sorted(models - {"str", "seq", "bi"})
+    if unknown:
+        raise Exception(
+            f"Invalid models '{raw}': {', '.join(unknown)}. Use str, seq, bi "
+            f"or a comma-separated combination of them."
+        )
+
+    if not models:
+        raise Exception(
+            "Select at least one model to run: str, seq, bi or a "
+            "comma-separated combination of them."
+        )
+
+    return models
+
+
 def _write_pydock_config(block: SlurmBlock, pdb_dir: str) -> str:
     """
     Write the pyDock config.yaml in the run folder and return its name.
@@ -340,78 +619,227 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     cpus = job_cpus(block)
 
-    # Every intermediate of the run, kept so a failure can be picked apart
-    pdb_dir = f"{prefix}_pdb"
-    metadata_csv = f"{prefix}_metadata.csv"
-    cm_dir = f"{prefix}_cm"
-    pydock_tar = f"{prefix}_pydock_ene.tar"
-    dockq_csv = f"{prefix}_pairwise_dockq.csv"
-    energies_csv = f"{prefix}_tcoarse_energies.csv"
-    merged_csv = f"{prefix}_tcoarse_pydock_energies.csv"
-    predictions = f"{prefix}_tcoarse_predictions.csv"
+    # The deliverables, and the intermediates that may be thrown away (R8).
+    # Both are relative to the run folder, which is what gets downloaded.
+    outdir = str(_setting(block, "outdir", outdir_variable, FINAL_OUTPUT_DIR))
+    results_dir = str(_setting(block, "results_dir", results_dir_variable, "results"))
+
+    def intermediate(name: str) -> str:
+        """
+        An intermediate of the run, under the folder that can be deleted.
+        """
+        return os.path.join(results_dir, name)
+
+    pdb_dir = intermediate(f"{prefix}_pdb")
+    metadata_csv = intermediate(f"{prefix}_metadata.csv")
+    cm_dir = intermediate(f"{prefix}_cm")
+    pydock_tar = intermediate(f"{prefix}_pydock_ene.tar")
+    dockq_csv = intermediate(f"{prefix}_pairwise_dockq.csv")
+    energies_csv = intermediate(f"{prefix}_tcoarse_energies.csv")
+    merged_csv = intermediate(f"{prefix}_tcoarse_pydock_energies.csv")
+    embeddings_h5 = intermediate(f"{prefix}_embeddings.h5")
+    metrics_csv = intermediate(f"{prefix}_metrics.csv")
+    quality_csv = intermediate(f"{prefix}_quality.csv")
+    sim_seq_csv = intermediate("sim_seq.csv")
+    sim_str_csv = intermediate("sim_str.csv")
+    str_predictions = intermediate(f"{prefix}_tcoarse_predictions.csv")
+    seq_predictions = intermediate(f"{prefix}_esmc_predictions.csv")
+    bi_predictions = intermediate(f"{prefix}_bimodal_predictions.csv")
+    staging_dir = intermediate(AF3_STAGING_DIR)
+
+    predictions = os.path.join(outdir, "tcoarse_predictions.csv")
+
+    # Not an intermediate: it is the record of what ran, and it is what there
+    # is to read when a step failed and the intermediates were cleaned
     status_file = f"{prefix}_pipeline_status.tsv"
 
-    chain_map = str(_setting(block, "chain_map", chain_map_variable, "D:E:C:B:A"))
-    not_experimental = bool(
-        _setting(block, "not_experimental", not_experimental_variable, True)
+    # What the job needs sent with it. The AF3 folder is deliberately not in
+    # here (see the tcoarse_utils docstring): every command references it by
+    # its absolute path on the machine that runs the job, so a copy would cost
+    # the whole transfer and change nothing about what is read.
+    uploads: typing.List[str] = []
+
+    chain_map = str(_setting(block, "chain_map", chain_map_variable, "D:E:C:A:B"))
+
+    models = _models(block)
+    structural = bool({"str", "bi"} & models)
+    sequential = bool({"seq", "bi"} & models)
+
+    # What this run brings of its own; anything left out falls back to the
+    # installation's configuration (R6)
+    own_str_model = _setting(block, "str_model", model_variable, None)
+    own_seq_model = _setting(block, "seq_model", seq_model_variable, None)
+    own_bi_model = _setting(block, "bi_model", bi_model_variable, None)
+    own_potential = _setting(block, "potential", potential_variable, None)
+    own_embeddings = _setting(block, "embeddings_h5", embeddings_h5_variable, None)
+
+    if own_embeddings:
+        embeddings_h5 = str(own_embeddings)
+
+    threshold = _checked_threshold(
+        block, own_potential, own_str_model, own_bi_model
     )
-
-    config = _write_pydock_config(block, pdb_dir)
-    model = _setting(block, "model", model_variable, None) or tcoarse_model(block)
-
-    total = 8
-
-    copy_models = copy_models_command(block, af3_dir, pdb_dir, job_cpus(block, 4))
-
-    metadata = structure_metadata_command(block, pdb_dir, metadata_csv)
-
-    contact_maps = contact_maps_command(
-        block, pdb_dir, cm_dir, chain_map, cpus, not_experimental
-    )
-
-    pydock = pydock_command(block, config, pydock_tar, cpus)
-
-    dockq = pairwise_dockq_command(block, pdb_dir, dockq_csv, job_cpus(block, 8))
-
-    scorer = energetic_scorer_command(
-        block,
-        pdb_dir,
-        cm_dir,
-        energies_csv,
-        # Contact maps and the scorer order the same five chains differently,
-        # so the mapping configured for the first has to be converted for the
-        # second
-        scorer_chain_map(chain_map),
-        int(_setting(block, "energy_threshold", energy_threshold_variable, 7)),
-        cpus,
-        int(_setting(block, "io_workers", io_workers_variable, 8)),
-        not_experimental,
-    )
-
-    merge = merge_energies_command(
-        block, energies_csv, metadata_csv, pydock_tar, merged_csv
-    )
-
-    predictor = predictor_tcoarse_command(block, merged_csv, predictions, str(model))
 
     steps = [
-        ("Copy Models", copy_models),
-        ("Structure Metadata", metadata),
-        ("Contact Maps", contact_maps),
-        ("pyDock Energies", pydock),
-        ("Pairwise DockQ", dockq),
-        ("Energetic Scorer", scorer),
-        ("Merge Energies", merge),
-        ("TCoaRse Predictor", predictor),
+        ("Copy Models", copy_models_command(
+            block, af3_dir, pdb_dir, job_cpus(block, 4), staging_dir
+        )),
+        ("Structure Metadata", structure_metadata_command(
+            block, pdb_dir, metadata_csv
+        )),
     ]
 
+    quality = bool(_setting(block, "quality", quality_variable, False))
+    similarity = bool(_setting(block, "similarity", similarity_variable, False))
+    consensus = bool(_setting(block, "consensus", consensus_variable, False))
+
+    # All three analyses are off by default, as in inference.nf
+    if quality:
+        _require_confidence_files(block, af3_dir)
+
+        steps += [
+            ("Quality Metrics", quality_metrics_command(
+                block,
+                af3_dir,
+                metrics_csv,
+                # inference.nf passes neither, leaving the script's own
+                # defaults, which these match
+                70,
+                cpus,
+                4,
+                False,
+                False,
+                staging_dir,
+            )),
+            ("Quality Tier", quality_tier_command(
+                block, metrics_csv, quality_csv, quality_model(block)
+            )),
+        ]
+
+    if similarity:
+        steps.append(("AF3 Similarities", similarities_command(
+            block, metadata_csv, pdb_dir, sim_seq_csv, sim_str_csv, cpus
+        )))
+
+    if consensus:
+        steps.append(("Replica Consensus", pairwise_dockq_command(
+            block, pdb_dir, dockq_csv, job_cpus(block, 8)
+        )))
+
+    # The energetic features: the structure predictor reads them, and the
+    # bimodal one reads them together with the embeddings
+    if structural:
+        config = _write_pydock_config(block, pdb_dir)
+        uploads.append(config)
+
+        steps += [
+            ("Contact Maps", contact_maps_command(
+                block, pdb_dir, cm_dir, chain_map, cpus
+            )),
+            ("pyDock Energies", pydock_command(
+                block, config, pydock_tar, cpus
+            )),
+            ("Energetic Scorer", energetic_scorer_command(
+                block,
+                pdb_dir,
+                cm_dir,
+                energies_csv,
+                checked_chain_map(chain_map),
+                threshold,
+                cpus,
+                int(_setting(block, "io_workers", io_workers_variable, 8)),
+                str(own_potential) if own_potential else None,
+            )),
+            ("Merge Energies", merge_energies_command(
+                block, energies_csv, metadata_csv, pydock_tar, merged_csv
+            )),
+        ]
+
+    # The one step that wants a GPU, so it is skipped unless a model reads it
+    if sequential and not own_embeddings:
+        weights = esmc_weights(block)
+        esmc_config = (
+            write_esmc_config(tcoarse_root(block), weights) if weights else None
+        )
+
+        if esmc_config:
+            uploads.append(esmc_config)
+
+        steps.append(("ESMC Embeddings", embeddings_command(
+            block,
+            metadata_csv,
+            embeddings_h5,
+            str(_setting(block, "device", device_variable, "cuda")),
+            # inference.nf leaves params.normalized false, so the embeddings
+            # the shipped classifiers are run on are not normalized
+            False,
+            True,
+            None,
+            esmc_config,
+        )))
+
+    if "str" in models:
+        steps.append(("Structure Predictor", predictor_str_command(
+            block,
+            merged_csv,
+            str_predictions,
+            str(own_str_model or str_model(block)),
+        )))
+
+    if "seq" in models:
+        steps.append(("Sequence Predictor", predictor_seq_command(
+            block,
+            metadata_csv,
+            embeddings_h5,
+            seq_predictions,
+            str(own_seq_model or seq_model(block)),
+        )))
+
+    if "bi" in models:
+        steps.append(("Bimodal Predictor", predictor_bi_command(
+            block,
+            merged_csv,
+            embeddings_h5,
+            bi_predictions,
+            str(own_bi_model or bi_model(block)),
+        )))
+
+    steps.append(("Final Output", final_output_command(
+        block,
+        metadata_csv,
+        outdir,
+        str_predictions if "str" in models else None,
+        seq_predictions if "seq" in models else None,
+        bi_predictions if "bi" in models else None,
+        merged_csv if structural else None,
+        quality_csv if quality else None,
+        dockq_csv if consensus else None,
+        sim_seq_csv if similarity else None,
+        sim_str_csv if similarity else None,
+        str(_setting(block, "quality_metric", quality_metric_variable,
+                     "ipsae_d0chn")) if quality else None,
+    )))
+
+    total = len(steps)
+
+    clean = bool(_setting(block, "clean_results", clean_results_variable, False))
+
     command = "\n".join(
-        ["set -e", f"rm -f {status_file}"]
+        [
+            "set -e",
+            f"rm -f {status_file}",
+            f"mkdir -p {results_dir}",
+        ]
         + [
             _step(number, total, name, body, status_file)
             for number, (name, body) in enumerate(steps, start=1)
         ]
         + [f'echo ""', f'echo "The TCoaRse pipeline finished the {total} steps"']
+        # Only once the deliverables are written, and never before
+        + ([
+            f'echo "Removing the intermediates in {results_dir}"',
+            f"rm -rf {results_dir}",
+        ] if clean else [])
     )
 
     block.extraData.update(
@@ -423,7 +851,9 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             "dockq_csv": dockq_csv,
             "energies_csv": energies_csv,
             "merged_csv": merged_csv,
+            "embeddings_h5": embeddings_h5,
             "predictions": predictions,
+            "final_dir": outdir,
             "status_file": status_file,
         }
     )
@@ -431,12 +861,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     print(f"Running the TCoaRse pipeline on '{af3_dir}'")
     print(f"{total} steps: " + ", ".join(name for name, _ in steps))
 
-    # Only the pyDock config: it is written here and the job needs it. The AF3
-    # folder is deliberately not uploaded (see the tcoarse_utils docstring) --
-    # every command references it by its absolute path on the machine that runs
-    # the job, so sending a copy into the run folder costs the whole transfer
-    # and changes nothing about what is read.
-    launch(block, command, upload=[config])
+    launch(block, command, upload=uploads)
 
 
 def final_tcoarse_pipeline(block: SlurmBlock):
@@ -455,6 +880,9 @@ def final_tcoarse_pipeline(block: SlurmBlock):
     print(f"Predictions written to '{predictions}'")
 
     block.setOutput(predictions_output.id, predictions)
+
+    if final_dir_output.id in block.outputs:
+        block.setOutput(final_dir_output.id, data["final_dir"])
 
     # The rest are published when they are there. A step that was reached is
     # worth handing downstream even if a later one failed.
@@ -483,17 +911,18 @@ def final_tcoarse_pipeline(block: SlurmBlock):
         else:
             print(f"Note: '{path}' was not produced, leaving '{variable.name}' unset.")
 
-    show_results(block, predictions, "TCoaRse predictions")
+    if _setting(block, "open_results", open_results_variable, True):
+        show_results(block, predictions, "TCoaRse predictions")
 
 
 tcoarsePipelineBlock = SlurmBlock(
     id="tcoarse_pipeline",
-    name="TCoaRse Pipeline",
+    name="TCoaRse",
     description=(
-        "Run the whole TCoaRse pipeline on a folder of AlphaFold3 predictions: "
-        "copy models, structure metadata, contact maps, pyDock energies, "
-        "pairwise DockQ, energetic scorer, merge energies and the TCoaRse "
-        "predictor. Configure it from the setup page."
+        "Run the whole TCoaRse pipeline on a folder of predicted structures, "
+        "from the models to the results folder. Which steps run follows the "
+        "models asked for: the structural branch for str and bi, the "
+        "embeddings for seq and bi. Configure it from the setup page."
     ),
     initialAction=initial_tcoarse_pipeline,
     finalAction=final_tcoarse_pipeline,
@@ -505,6 +934,7 @@ tcoarsePipelineBlock = SlurmBlock(
     variables=BSC_JOB_VARIABLES + [setup_tcoarse_variable],
     outputs=[
         predictions_output,
+        final_dir_output,
         # merged_csv_output,
         # dockq_csv_output,
         # metadata_csv_output,

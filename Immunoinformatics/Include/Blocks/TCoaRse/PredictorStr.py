@@ -1,14 +1,14 @@
 """
 Structure/energy based TCoaRse predictor.
 
-Port of the `predictor_tcoarse` process of tcoarse_prediction.nf.
+Port of the `PREDICT_STR` process of inference.nf.
 """
 
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
-from tcoarse_steps import predictor_tcoarse_command  # type: ignore
+from tcoarse_steps import predictor_str_command  # type: ignore
 
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
@@ -20,7 +20,7 @@ from tcoarse_utils import (  # type: ignore
     required_input,
     show_results,
     stage,
-    tcoarse_model,
+    str_model,
     variable_or,
 )
 
@@ -68,7 +68,7 @@ open_results_variable = PluginVariable(
 )
 
 
-def initial_predictor_tcoarse(block: SlurmBlock):
+def initial_predictor_str(block: SlurmBlock):
     """
     Score the models with the TCoaRse model.
     """
@@ -77,9 +77,9 @@ def initial_predictor_tcoarse(block: SlurmBlock):
     prefix = output_prefix(block)
 
     predictions = f"{prefix}_tcoarse_predictions.csv"
-    model = variable_or(block, model_variable, None) or tcoarse_model(block)
+    model = variable_or(block, model_variable, None) or str_model(block)
 
-    command = predictor_tcoarse_command(block, merged_csv, predictions, str(model))
+    command = predictor_str_command(block, merged_csv, predictions, str(model))
 
     block.extraData["tcoarse_predictions_csv"] = predictions
 
@@ -88,7 +88,7 @@ def initial_predictor_tcoarse(block: SlurmBlock):
     launch(block, command, upload=[merged_csv])
 
 
-def final_predictor_tcoarse(block: SlurmBlock):
+def final_predictor_str(block: SlurmBlock):
     """
     Publish the predictions.
     """
@@ -105,15 +105,15 @@ def final_predictor_tcoarse(block: SlurmBlock):
     block.setOutput(predictions_output.id, predictions)
 
 
-predictorTCoaRseBlock = SlurmBlock(
+predictorStrBlock = SlurmBlock(
     id="tcoarse_predictor_tcoarse",
-    name="TCoaRse Predictor",
+    name="Structure Predictor",
     description=(
         "Predict TCR-pMHC binding from the coarse-grained and pyDock energies "
         "of the AlphaFold3 models."
     ),
-    initialAction=initial_predictor_tcoarse,
-    finalAction=final_predictor_tcoarse,
+    initialAction=initial_predictor_str,
+    finalAction=final_predictor_str,
     inputs=[merged_csv_variable],
     variables=BSC_JOB_VARIABLES + [model_variable, open_results_variable],
     outputs=[predictions_output],

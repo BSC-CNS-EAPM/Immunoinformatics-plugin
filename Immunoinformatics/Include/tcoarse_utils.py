@@ -2,7 +2,7 @@
 Shared helpers for the TCoaRse blocks.
 
 The TCoaRse pipeline is a set of standalone python scripts (the same ones the
-`tcoarse_prediction.nf` Nextflow pipeline calls). Instead of vendoring their
+`inference.nf` Nextflow pipeline calls). Instead of vendoring their
 very heavy dependencies (torch, transformers, DockQ, tcrdist, anarci...) into
 the plugin, every block builds a command line and submits it as a BSC job
 through the shared launcher of slurm_utils.py (the EAPM one), so the same block
@@ -37,6 +37,7 @@ from Configs.tcoarseConfig import (  # type: ignore
     tcoarse_conda_env_variable,
     tcoarse_dir_variable,
     tcoarse_esmc_model_variable,
+    tcoarse_esmc_weights_variable,
     tcoarse_model_variable,
     tcoarse_modules_variable,
     tcoarse_potential_dir_variable,
@@ -165,21 +166,28 @@ def pydock_dir(block: PluginBlock) -> str:
     return _resolve(block, tcoarse_pydock_dir_variable, "pydock")
 
 
-def tcoarse_model(block: PluginBlock) -> str:
+def str_model(block: PluginBlock) -> str:
     """Path to the TCoaRse XGBoost model."""
-    return _resolve(block, tcoarse_model_variable, "pretrained_models", "tcoarse.json")
+    return _resolve(block, tcoarse_model_variable, "pretrained_models", "tcoarse_str.json")
 
 
-def bimodal_model(block: PluginBlock) -> str:
+def bi_model(block: PluginBlock) -> str:
     """Path to the bimodal model."""
     return _resolve(
-        block, tcoarse_bimodal_model_variable, "pretrained_models", "bimodal.json"
+        block, tcoarse_bimodal_model_variable, "pretrained_models", "tcoarse_bi.json"
     )
 
 
-def esmc_model(block: PluginBlock) -> str:
+def seq_model(block: PluginBlock) -> str:
     """Path to the ESMC model."""
-    return _resolve(block, tcoarse_esmc_model_variable, "pretrained_models", "esmc.json")
+    return _resolve(block, tcoarse_esmc_model_variable, "pretrained_models", "tcoarse_seq.json")
+
+
+def esmc_weights(block: PluginBlock) -> typing.Optional[str]:
+    """
+    The configured ESMC weights folder, or None to leave TCoaRse's own path.
+    """
+    return _config(block, tcoarse_esmc_weights_variable) or None
 
 
 def quality_model(block: PluginBlock) -> str:
@@ -192,13 +200,13 @@ def quality_model(block: PluginBlock) -> str:
 def potential_dir(block: PluginBlock) -> str:
     """Folder with the statistical potentials."""
     return _resolve(
-        block, tcoarse_potential_dir_variable, "pretrained_models", "potential"
+        block, tcoarse_potential_dir_variable, "pretrained_models", "potentials", "pot_7"
     )
 
 
 def af3_training_csv(block: PluginBlock) -> str:
     """Reference AF3 training set."""
-    return _resolve(block, tcoarse_af3_training_variable, "data", "af3_training.csv")
+    return _resolve(block, tcoarse_af3_training_variable, "data", "metadata_af3_training_tcrpmhc.csv")
 
 
 def af3_training_pdbs(block: PluginBlock) -> str:
@@ -207,16 +215,15 @@ def af3_training_pdbs(block: PluginBlock) -> str:
 
 
 def pydock_sif(block: PluginBlock) -> str:
-    """Path to the pyDock singularity image."""
-    sif = _config(block, tcoarse_pydock_sif_variable)
+    """
+    Path to the pyDock singularity image.
 
-    if not sif:
-        raise Exception(
-            "The pyDock Singularity image is not configured. "
-            "Set it in Settings > Plugins > Immunoinformatics > TCoaRse."
-        )
-
-    return sif
+    TCoaRse ships one at pydock/pydock.sif, so a checkout already has it and
+    the setting only exists for an installation that keeps the image elsewhere
+    -- a shared one, or a newer build. Making it mandatory was a setup step
+    that only existed to be forgotten.
+    """
+    return _resolve(block, tcoarse_pydock_sif_variable, "pydock", "pydock.sif")
 
 
 # ==========================#
