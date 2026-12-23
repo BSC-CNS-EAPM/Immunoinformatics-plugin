@@ -691,6 +691,30 @@ def test_the_quality_metric_needs_the_metrics_table():
         raise AssertionError("A metric without the metrics table was not reported")
 
 
+
+def test_an_uploaded_asset_is_recognised_or_refused():
+    """
+    The page can store a classifier or a potentials folder next to the flow,
+    since it cannot reach the machine that runs the jobs. What it will not do
+    is write a file nothing can read.
+    """
+    sys.path.insert(0, os.path.join(INCLUDE_DIR, "Pages"))
+    import setup_tcoarse  # type: ignore
+
+    assert setup_tcoarse._asset_kind("tcoarse_str.json") == "classifier"
+    assert setup_tcoarse._asset_kind("/tmp/MY_MODEL.JSON") == "classifier"
+    assert setup_tcoarse._asset_kind("pot_5.tar.gz") == "archive"
+    assert setup_tcoarse._asset_kind("pot_5.zip") == "archive"
+
+    for rejected in ("pot_5", "model.pkl", "notes.txt", "weights.h5"):
+        try:
+            setup_tcoarse._asset_kind(rejected)
+        except Exception as error:
+            assert rejected.split("/")[-1] in str(error)
+        else:
+            raise AssertionError(f"'{rejected}' was accepted")
+
+
 def test_embeddings_on_cpu():
     module = block_module("Embeddings")
     block = FakeBlock(

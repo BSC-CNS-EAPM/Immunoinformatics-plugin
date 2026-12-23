@@ -14,7 +14,37 @@ export type TCoaRseSettings = {
   io_workers: number;
   chunk_size: number;
   pydock_modules: string;
+
+  /** Which predictors to run: any combination of str, seq and bi. */
+  models: string;
+
+  /**
+   * The optional analyses, all off by default, as in inference.nf. The quality
+   * one needs the AlphaFold confidence files, so it cannot run on a folder of
+   * PDB files; `quality_metric` is the column its table is combined with.
+   */
+  quality: boolean;
+  quality_metric: string;
+  similarity: boolean;
+  consensus: boolean;
+
+  /**
+   * What this run brings of its own. Anything left empty falls back to the
+   * TCoaRse configuration. `model` is the old name of `str_model` and is kept
+   * so a page saved before the rename still applies.
+   */
   model: string;
+  str_model: string;
+  seq_model: string;
+  bi_model: string;
+  potential: string;
+  embeddings_h5: string;
+
+  /** Where the run writes, and whether the intermediates are kept. */
+  outdir: string;
+  results_dir: string;
+  clean_results: boolean;
+  open_results: boolean;
 
   /**
    * The terms confirmations, kept with the rest of the settings so the flow

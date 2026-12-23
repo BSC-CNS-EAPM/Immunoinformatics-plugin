@@ -9,6 +9,7 @@ cheaper and the form offers that too.
 """
 
 import os
+import re
 import typing
 
 from HorusAPI import PluginEndpoint, PluginPage
@@ -375,3 +376,139 @@ example_set_endpoint = PluginEndpoint(
 )
 
 setup_tcoarse_page.addEndpoint(example_set_endpoint)
+
+# ==========================#
+# Bringing your own models
+# ==========================#
+ASSET_DIR_NAME = "tcoarse_assets"
+
+# A classifier is tens of kilobytes and a potentials folder tens of megabytes,
+# so this is generous rather than tight. The AF3 archive limit does not apply:
+# that one is sized for a whole prediction set.
+MAX_ASSET_BYTES = 512 * 1024**2
+
+MAX_ASSET_MSG = (
+    f"The file is larger than {MAX_ASSET_BYTES // 1024**2} MB. Classifiers and "
+    f"potentials are far smaller than that; check you picked the right file."
+)
+
+
+def _asset_kind(filename: str) -> str:
+    """
+    What an uploaded asset is, from its name: "classifier" or "archive".
+
+    Raises when it is neither, so the caller answers with the reason instead of
+    writing a file nothing will read.
+    """
+    name = os.path.basename(filename).lower()
+
+    if name.endswith(".json"):
+        return "classifier"
+
+    if any(name.endswith(suffix) for suffix in ARCHIVE_SUFFIXES):
+        return "archive"
+
+    raise Exception(
+        f"'{os.path.basename(filename)}' is neither a classifier (.json) nor "
+        f"an archive of a potentials folder ({', '.join(ARCHIVE_SUFFIXES)})."
+    )
+
+
+def store_asset():
+    """
+    Store a classifier or a potentials folder next to the flow.
+
+    The setup page cannot reach the machine that runs the jobs, so a user with
+    a model of their own has nowhere to put it without a shell. This writes it
+    into the flow folder, which is what the run uploads anyway, and answers
+    with the path to put in the setting.
+    """
+    import shutil
+
+    from flask import jsonify, request
+    from werkzeug.exceptions import RequestEntityTooLarge
+
+    request.max_content_length = MAX_ASSET_BYTES + REQUEST_OVERHEAD_BYTES
+
+    try:
+        asset = request.files.get("asset")
+        flow_path = request.form.get("flow_path")
+    except RequestEntityTooLarge:
+        return jsonify({"ok": False, "msg": MAX_ASSET_MSG}), 413
+
+    if asset is None or not asset.filename:
+        return jsonify({"ok": False, "msg": "No file was uploaded"}), 400
+
+    asset.stream.seek(0, os.SEEK_END)
+    size = asset.stream.tell()
+    asset.stream.seek(0)
+
+    if size > MAX_ASSET_BYTES:
+        return jsonify({"ok": False, "msg": MAX_ASSET_MSG}), 413
+
+    try:
+        kind = _asset_kind(asset.filename)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return jsonify({"ok": False, "msg": str(error)}), 400
+
+    if not flow_path:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "msg": (
+                        "Save the flow before uploading, so the file has "
+                        "somewhere to go"
+                    ),
+                }
+            ),
+            400,
+        )
+
+    try:
+        from Server.FlowManager import Flow  # type: ignore
+
+        work_dir = Flow.flowWorkDir(flow_path)
+        destination = os.path.join(work_dir, ASSET_DIR_NAME)
+        os.makedirs(destination, exist_ok=True)
+
+        name = os.path.basename(asset.filename)
+
+        if kind == "classifier":
+            path = os.path.join(destination, name)
+            asset.save(path)
+
+            return jsonify({"ok": True, "kind": kind, "path": path})
+
+        # A potentials folder arrives as an archive
+        folder = os.path.join(
+            destination, re.sub(r"\.(tar\.[a-z]+|tgz|tar|zip)$", "", name, flags=re.I)
+        )
+
+        if os.path.exists(folder):
+            shutil.rmtree(folder)
+
+        os.makedirs(folder, exist_ok=True)
+
+        if name.lower().endswith(".zip"):
+            _safe_extract_zip(asset.stream, folder)
+        else:
+            _safe_extract_tar(asset.stream, folder)
+
+        # An archive of a folder usually holds exactly that folder
+        entries = os.listdir(folder)
+        if len(entries) == 1 and os.path.isdir(os.path.join(folder, entries[0])):
+            folder = os.path.join(folder, entries[0])
+
+        return jsonify({"ok": True, "kind": kind, "path": folder})
+
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return jsonify({"ok": False, "msg": str(error)}), 400
+
+
+store_asset_endpoint = PluginEndpoint(
+    url="/tcoarse_api/store_asset/", methods=["POST"], function=store_asset
+)
+
+setup_tcoarse_page.addEndpoint(store_asset_endpoint)
+
