@@ -16,9 +16,19 @@ depends on which pieces the machine has.
     python devtools/run_tcoarse_examples.py --layout test_af3 --steps structure
     python devtools/run_tcoarse_examples.py --layout test_af3 --steps all
 
+    python devtools/run_tcoarse_examples.py --layout test_af3 --steps esmc \
+        --esmc-weights /gpfs/projects/bsc72/weights/ESMC-6B
+
 The ESMC steps need the ESMC-6B weights (~6 B parameters), which is why --steps
-leaves them out of every group but `embeddings`: on a machine without them, the
-sequence and bimodal predictors cannot run at all.
+leaves them out of every group but `embeddings` and `esmc`: on a machine without
+them, the sequence and bimodal predictors cannot run at all.
+
+Pass --esmc-weights to write the same config shim the blocks write, which is
+the only thing that stops emb_generator.py from falling back to downloading the
+model from the Hugging Face hub. Without it the step reads TCoaRse's own
+hardcoded path and the shim is not exercised -- which on MareNostrum still
+works, so a run that does not say which of the two it read proves nothing about
+the override.
 """
 
 import argparse
@@ -137,6 +147,13 @@ GROUPS = {
     "analyses": ["copy", "metadata", "quality", "tier", "similarities"],
     "consensus": ["copy", "consensus"],
     "embeddings": ["copy", "metadata", "embeddings", "seq"],
+    # Everything the bimodal predictor needs and nothing else: it reads the
+    # merged energies and the embeddings, so it pulls in the whole structure
+    # path as well as the ESMC one. This is the group for the MareNostrum run.
+    "esmc": [
+        "copy", "metadata", "contacts", "pydock", "scorer", "merge",
+        "embeddings", "str", "seq", "bi", "final",
+    ],
     "all": [
         "copy", "metadata", "quality", "tier", "similarities", "consensus",
         "contacts", "pydock", "scorer", "merge", "str", "final",
@@ -157,6 +174,14 @@ def main() -> int:
     parser.add_argument("--python", default=os.path.expanduser("~/micromamba/envs/tcoarse/bin/python"))
     parser.add_argument("--cpus", type=int, default=4)
     parser.add_argument("--chain-map", default="D:E:C:A:B")
+    parser.add_argument("--esmc-weights",
+                        help="Folder of the ESMC weights. Given, the harness writes the "
+                             "same config shim the blocks write and puts it on the job's "
+                             "PYTHONPATH, so TCoaRse's hardcoded ESMC_DIR is overridden. "
+                             "Left out, the embeddings step reads TCoaRse's own path and "
+                             "the shim is not exercised at all.")
+    parser.add_argument("--device", default="cuda", choices=["cuda", "cpu", "mps"],
+                        help="Device for the embeddings step. Default: cuda")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print every command and run none. Checks the builders accept these arguments.")
     args = parser.parse_args()
@@ -206,6 +231,7 @@ def main() -> int:
         "embeddings": at(f"{prefix}_embeddings.h5"),
         "str_pred": at(f"{prefix}_str_predictions.csv"),
         "seq_pred": at(f"{prefix}_seq_predictions.csv"),
+        "bi_pred": at(f"{prefix}_bi_predictions.csv"),
         "staging": at(steps.AF3_STAGING_DIR),
     }
 
@@ -226,6 +252,16 @@ def main() -> int:
         return steps.write_pydock_config(
             paths["pdb_dir"], tcoarse_utils.pydock_sif(block), ["bindEy"], 5000
         )
+
+    # Built lazily for the same reason, and only when weights were given: on a
+    # machine whose TCoaRse config already points at the real weights the shim
+    # changes nothing, so writing it unasked would hide which of the two the
+    # run actually read.
+    def esmc_config() -> typing.Optional[str]:
+        if not args.esmc_weights:
+            return None
+
+        return steps.write_esmc_config(args.tcoarse, args.esmc_weights)
 
     builders = {
         "copy": lambda: ("1. Copy Models", steps.copy_models_command(
@@ -252,22 +288,26 @@ def main() -> int:
         "merge": lambda: ("10. Merge Energies", steps.merge_energies_command(
             block, paths["energies"], paths["metadata"], paths["pydock_tar"], paths["merged"])),
         "embeddings": lambda: ("11. ESMC Embeddings", steps.embeddings_command(
-            block, paths["metadata"], paths["embeddings"], "cuda", False, True, None, None)),
+            block, paths["metadata"], paths["embeddings"], args.device, False, True,
+            None, esmc_config())),
         "str": lambda: ("12. Structure Predictor", steps.predictor_str_command(
             block, paths["merged"], paths["str_pred"], tcoarse_utils.str_model(block))),
         "seq": lambda: ("13. Sequence Predictor", steps.predictor_seq_command(
             block, paths["metadata"], paths["embeddings"], paths["seq_pred"],
             tcoarse_utils.seq_model(block))),
+        "bi": lambda: ("14. Bimodal Predictor", steps.predictor_bi_command(
+            block, paths["merged"], paths["embeddings"], paths["bi_pred"],
+            tcoarse_utils.bi_model(block))),
         # What Final Output is given follows what this run actually produced,
         # exactly as the block does it: the builder refuses a quality metric
         # without the metrics table, and a run with no predictions at all.
-        "final": lambda: ("14. Final Output", steps.final_output_command(
+        "final": lambda: ("15. Final Output", steps.final_output_command(
             block,
             paths["metadata"],
             outdir,
             paths["str_pred"] if "str" in chosen else None,
             paths["seq_pred"] if "seq" in chosen else None,
-            None,
+            paths["bi_pred"] if "bi" in chosen else None,
             paths["merged"] if "merge" in chosen else None,
             paths["quality"] if "tier" in chosen else None,
             paths["dockq"] if "consensus" in chosen else None,
@@ -282,6 +322,11 @@ def main() -> int:
     print(f"Python  : {args.python}")
     print(f"TCoaRse : {args.tcoarse}")
     print(f"Steps   : {args.steps} -> {', '.join(chosen)}")
+    print(
+        f"ESMC weights: {args.esmc_weights}" if args.esmc_weights
+        else "ESMC weights: TCoaRse's own src/config.py (shim not exercised)"
+    )
+    print(f"Device  : {args.device}")
 
     unknown = [name for name in chosen if name not in builders]
     if unknown:
@@ -309,7 +354,8 @@ def main() -> int:
 
     if not args.dry_run:
         print("\nRow counts (a layout yielding fewer rows than it has models is the thing to look for):")
-        for key in ("metadata", "energies", "merged", "str_pred", "dockq", "metrics", "quality"):
+        for key in ("metadata", "energies", "merged", "str_pred", "seq_pred",
+                    "bi_pred", "dockq", "metrics", "quality"):
             print(f"  {key:10} {rows(paths[key]):>8}  {os.path.basename(paths[key])}")
 
         if os.path.isdir(paths["pdb_dir"]):
