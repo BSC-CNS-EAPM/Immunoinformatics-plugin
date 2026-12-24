@@ -46,8 +46,9 @@ the code suggest, not a confirmed fact.
 | `GPU_SUBMIT_HOST` | `alogin1/2` (ACC module tree); whether `glogin` may submit to `acc_debug` at all | `--test-only` accepted from **both** `alogin2` and `glogin2`. Submit from `alogin2` anyway: the job inherits the login node's module tree |
 | `SINGULARITY_MODULE` | `singularity`, available on the ACC tree | `singularity/3.11.5` or `singularity/4.1.5`, on both trees; no binary without the module |
 | `HORUS` | which Horus runs the blocks (laptop app or `ml Horus` on MN5), its `bsc_calculations` version, and the names of its MN5 remotes (dispatch matches `glogin`/`alogin` **in the remote's name**, `slurm_utils.py:452`) | **Open: user to say.** No `horus` binary on the laptop's `PATH`; the laptop `horus` env lacks `bsc_calculations` |
-| `RUN_ROOT` | `/gpfs/scratch/bsc72/acanella/tcoarse_verify` | not created yet |
-| `ESMC_LINK` | `$RUN_ROOT/esmc_link` → `$ESMC_WEIGHTS` | not created yet |
+| `RUN_ROOT` | `/gpfs/scratch/bsc72/acanella/tcoarse_verify` | **created**, holds `plugin/`, `horus/`, `harness_venv/`, `esmc_link`, `probe/` |
+| `HARNESS_PY` | — | `$RUN_ROOT/harness_venv/bin/python` (3.9.21, pydantic + pathvalidate). **Runs the harness**; `ENV_PY` runs TCoaRse and is what `--python` names |
+| `ESMC_LINK` | `$RUN_ROOT/esmc_link` → `$ESMC_WEIGHTS` | **created**, and the override verified: see `devtools/mn5/README.md` |
 
 ### Pre-flight findings (2026-12-24)
 
@@ -403,9 +404,9 @@ and an `ERR` trap that prints the failing line. Body, in order:
 2. Diagnostics: `hostname`, `nvidia-smi`, `$ENV_PY -c` printing
    `torch.__version__, torch.version.cuda, torch.cuda.is_available()`,
    `sha256sum pydock/pydock.sif` (must be `aba0b2793f…`), plugin `git log --oneline -1`.
-3. Main run: `$ENV_PY $RUN_ROOT/plugin/devtools/run_tcoarse_examples.py --layout test_af3 --steps esmc --esmc-weights $ESMC_LINK --device cuda --cpus $SLURM_CPUS_PER_TASK --tcoarse $TCOARSE_MN5 --python $ENV_PY --work $RUN_ROOT/jobA/run`.
+3. Main run: `$HARNESS_PY $RUN_ROOT/plugin/devtools/run_tcoarse_examples.py --layout test_af3 --steps esmc --esmc-weights $ESMC_LINK --device cuda --cpus $SLURM_CPUS_PER_TASK --tcoarse $TCOARSE_MN5 --python $ENV_PY --work $RUN_ROOT/jobA/run`. Note the two interpreters: `$HARNESS_PY` builds the commands, `$ENV_PY` runs TCoaRse.
 4. Negative control, which must not abort the script:
-   `timeout 600 <same harness> --layout test_af3_server --steps copy,metadata,embeddings --esmc-weights $RUN_ROOT/does_not_exist --work $RUN_ROOT/jobA/negative || echo "NEGATIVE CONTROL exit $?"`.
+   `timeout 600 $HARNESS_PY <same harness args> --layout test_af3_server --steps copy,metadata,embeddings --esmc-weights $RUN_ROOT/does_not_exist --work $RUN_ROOT/jobA/negative || echo "NEGATIVE CONTROL exit $?"`.
 5. `cd $TCOARSE_MN5 && sha256sum -c ../TCoaRse.manifest.sha256 --quiet; echo "CHECKOUT CLEAN CHECK DONE"`.
 
 - [ ] **Step 2: Check it without queueing**
