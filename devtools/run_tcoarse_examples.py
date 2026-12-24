@@ -45,6 +45,54 @@ INCLUDE_DIR = os.path.join(REPO_ROOT, "Immunoinformatics", "Include")
 sys.path.insert(0, os.environ.get("HORUS_PATH", os.path.expanduser("~/GitHub/horus")))
 sys.path.insert(0, INCLUDE_DIR)
 
+
+def _stub_remotes_manager_if_needed() -> bool:
+    """
+    Let the harness run where Horus itself is not installed.
+
+    Importing the plugin's configuration constructs a PluginConfig, whose
+    __init__ imports Server.RemotesManager to read one class constant
+    (LOCAL_REMOTE_NAME, "Local"). Server pulls in Horus's whole web stack --
+    flask, flask-socketio, pywebview and more -- none of which a cluster login
+    node has or needs to build a command line.
+
+    So: try the real thing first, and only when it is genuinely unavailable
+    put a module in its place that carries that one constant and nothing else.
+    Returns whether the stand-in was used, because the run reports it.
+
+    TCOARSE_HARNESS_NO_SERVER=1 forces this path, which is how the test suite
+    reproduces the cluster on a laptop that has the full install.
+    """
+    import types
+
+    if os.environ.get("TCOARSE_HARNESS_NO_SERVER") != "1":
+        try:
+            from Server.RemotesManager import RemotesManager  # noqa: F401
+
+            return False
+        except Exception:  # pylint: disable=broad-except
+            pass
+
+    package = types.ModuleType("Server")
+    package.__path__ = []  # type: ignore[attr-defined]
+    module = types.ModuleType("Server.RemotesManager")
+
+    class RemotesManager:  # pylint: disable=too-few-public-methods
+        """Only what PluginConfig reads: the name of the local remote."""
+
+        LOCAL_REMOTE_NAME = "Local"
+
+    module.RemotesManager = RemotesManager  # type: ignore[attr-defined]
+    package.RemotesManager = module  # type: ignore[attr-defined]
+
+    sys.modules.setdefault("Server", package)
+    sys.modules["Server.RemotesManager"] = module
+
+    return True
+
+
+STUBBED_SERVER = _stub_remotes_manager_if_needed()
+
 import tcoarse_steps as steps  # noqa: E402
 import tcoarse_utils  # noqa: E402
 
@@ -327,6 +375,13 @@ def main() -> int:
         else "ESMC weights: TCoaRse's own src/config.py (shim not exercised)"
     )
     print(f"Device  : {args.device}")
+
+    if STUBBED_SERVER:
+        print(
+            "Note    : Horus server stack unavailable; Server.RemotesManager "
+            "stood in for its one constant. The commands below are built by "
+            "the plugin's own builders, unchanged."
+        )
 
     unknown = [name for name in chosen if name not in builders]
     if unknown:

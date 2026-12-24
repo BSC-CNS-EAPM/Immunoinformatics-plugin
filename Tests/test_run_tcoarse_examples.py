@@ -189,6 +189,45 @@ def test_the_device_defaults_to_cuda():
 
 
 # ==========================#
+# Running where Horus is not installed
+# ==========================#
+def test_it_runs_without_the_horus_server_stack():
+    """
+    The cluster has no Horus: only HorusAPI and Server are staged, and the
+    interpreter that runs the harness has pydantic but not flask, socketio or
+    pywebview. Importing the plugin's configuration constructs a PluginConfig,
+    which imports Server.RemotesManager for one constant, so without a stand-in
+    the harness cannot build a single command there.
+    """
+    environment = dict(os.environ, HORUS_PATH=HORUS_DIR)
+    # Hide the one import that drags in the server stack, leaving HorusAPI
+    # itself importable, exactly as on the cluster.
+    environment["TCOARSE_HARNESS_NO_SERVER"] = "1"
+
+    result = subprocess.run(
+        [
+            sys.executable, HARNESS, "--layout", "test_af3", "--dry-run",
+            "--work", _work, "--tcoarse", TCOARSE_ROOT, "--steps", "bi",
+        ],
+        capture_output=True, text=True, timeout=120, env=environment,
+    )
+
+    output = result.stdout + result.stderr
+
+    # Announced, not silent: a harness that quietly substitutes part of the
+    # runtime it is meant to be exercising would be lying about what it ran.
+    assert "Horus server stack unavailable" in output, output
+    assert "predictor_tcoarse_bi.py" in result.stdout, output
+    assert "ModuleNotFoundError" not in result.stderr, result.stderr
+
+
+def test_the_stub_is_not_used_when_horus_is_installed():
+    output = harness("--steps", "bi")
+
+    assert "Horus server stack unavailable" not in output, output
+
+
+# ==========================#
 # Runner
 # ==========================#
 def main():
