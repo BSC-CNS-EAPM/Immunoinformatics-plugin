@@ -32,6 +32,7 @@ torch at all, and an import error here would break every step.
 """
 
 import os
+import sys
 
 if os.environ.get("TCOARSE_DISABLE_CUDNN_SDPA", "1") == "1":
     try:
@@ -39,8 +40,14 @@ if os.environ.get("TCOARSE_DISABLE_CUDNN_SDPA", "1") == "1":
 
         if hasattr(torch.backends.cuda, "enable_cudnn_sdp"):
             torch.backends.cuda.enable_cudnn_sdp(False)
-            # Printed, because a workaround that leaves no trace in the log is
-            # indistinguishable from the bug being gone.
-            print("[sitecustomize] cuDNN SDPA backend disabled", flush=True)
+            # On stderr, never stdout. This runs at the startup of every Python
+            # process that inherits PYTHONPATH, and job 50505784 died because
+            # the line landed inside a `$(python -c 'print(...)')` and made a
+            # one-line answer two. The job reports the backend state itself.
+            print(
+                "[sitecustomize] cuDNN SDPA backend disabled",
+                file=sys.stderr,
+                flush=True,
+            )
     except Exception:  # pylint: disable=broad-except
         pass

@@ -72,7 +72,9 @@ echo "harness : $HARNESS_PY"
 echo "tcoarse : $ENV_PY"
 # The guard that matters most: if this prints a path under /apps, the module
 # environment won the import and nothing below is worth reading.
-TRANSFORMERS_AT=$("$ENV_PY" -c "import transformers; print(transformers.__file__)")
+# tail -n 1: anything a startup hook writes to stdout would otherwise become
+# part of the answer, which is how job 50505784 failed.
+TRANSFORMERS_AT=$("$ENV_PY" -c "import transformers; print(transformers.__file__)" | tail -n 1)
 echo "transformers: $TRANSFORMERS_AT"
 case "$TRANSFORMERS_AT" in
     /gpfs/projects/bsc72/aascunce/f_conda_envs/esmc/*) ;;
@@ -80,6 +82,14 @@ case "$TRANSFORMERS_AT" in
 esac
 
 "$ENV_PY" -c "import torch; print('torch', torch.__version__, 'cuda', torch.version.cuda, 'available', torch.cuda.is_available())"
+
+# The workaround, reported by the job rather than by the hook that applies it.
+CUDNN_SDP=$("$ENV_PY" -c "import torch; print(torch.backends.cuda.cudnn_sdp_enabled())" | tail -n 1)
+echo "cudnn_sdp_enabled: $CUDNN_SDP (expected False; see devtools/mn5/sdpa_fix)"
+if [ "$CUDNN_SDP" != "False" ]; then
+    echo "FAIL: the cuDNN attention backend is still on; ESMC will die in attention"
+    exit 1
+fi
 
 echo "--- what is being run"
 cat "$RUN_ROOT/plugin/VERSION.txt" 2>/dev/null || echo "VERSION.txt absent"
