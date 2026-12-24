@@ -230,6 +230,12 @@ def main() -> int:
                              "the shim is not exercised at all.")
     parser.add_argument("--device", default="cuda", choices=["cuda", "cpu", "mps"],
                         help="Device for the embeddings step. Default: cuda")
+    parser.add_argument("--normalized", action="store_true",
+                        help="Normalize the embeddings (-norm). Off by default, as in "
+                             "inference.nf and in the blocks. The author's own "
+                             "emb_generator.sh passes it, and which of the two the "
+                             "shipped classifiers were trained on is unsettled, so this "
+                             "flag exists to run the same input both ways.")
     parser.add_argument("--dry-run", action="store_true",
                         help="Print every command and run none. Checks the builders accept these arguments.")
     args = parser.parse_args()
@@ -336,8 +342,8 @@ def main() -> int:
         "merge": lambda: ("10. Merge Energies", steps.merge_energies_command(
             block, paths["energies"], paths["metadata"], paths["pydock_tar"], paths["merged"])),
         "embeddings": lambda: ("11. ESMC Embeddings", steps.embeddings_command(
-            block, paths["metadata"], paths["embeddings"], args.device, False, True,
-            None, esmc_config())),
+            block, paths["metadata"], paths["embeddings"], args.device,
+            args.normalized, True, None, esmc_config())),
         "str": lambda: ("12. Structure Predictor", steps.predictor_str_command(
             block, paths["merged"], paths["str_pred"], tcoarse_utils.str_model(block))),
         "seq": lambda: ("13. Sequence Predictor", steps.predictor_seq_command(
@@ -375,6 +381,7 @@ def main() -> int:
         else "ESMC weights: TCoaRse's own src/config.py (shim not exercised)"
     )
     print(f"Device  : {args.device}")
+    print(f"Embeddings: {'normalized (-norm)' if args.normalized else 'un-normalized, as inference.nf'}")
 
     if STUBBED_SERVER:
         print(

@@ -174,6 +174,26 @@ def test_the_override_is_not_written_for_a_run_that_does_not_embed():
 
 
 # ==========================#
+# Normalization
+# ==========================#
+def test_embeddings_are_not_normalized_by_default():
+    """
+    inference.nf generates them un-normalized and the blocks match it, so the
+    harness must not quietly differ from the thing it is checking.
+    """
+    output = harness("--steps", "embeddings")
+
+    assert "emb_generator.py" in output, output
+    assert " -norm" not in output, output
+
+
+def test_the_normalized_flag_reaches_the_command():
+    output = harness("--steps", "embeddings", "--normalized")
+
+    assert " -norm" in output, output
+
+
+# ==========================#
 # The device
 # ==========================#
 def test_the_device_reaches_the_embeddings_command():
