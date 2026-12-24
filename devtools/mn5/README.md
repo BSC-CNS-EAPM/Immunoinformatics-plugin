@@ -114,3 +114,59 @@ pointed straight at the hardcoded folder could not tell the two apart.
 
 No model weights were loaded by this check; whether the 24 GB checkpoint loads
 without randomly initialising tensors is still open (Review Focus 6).
+
+## Job A: the ESMC path, run (2026-12-24)
+
+Job `50506393`, plugin `4481906`, `acc_debug`, one H100 + 20 CPUs,
+**COMPLETED 0:0 in 3 min 54 s**. Two earlier attempts and what they cost:
+
+| Job | Outcome |
+|---|---|
+| `50505331` | died in the ESMC forward pass: cuDNN could not plan the boolean-mask attention call |
+| `50505784` | died in 57 s on this repository's own guard: `sitecustomize` printed to stdout and made a one-line `$(…)` answer two |
+| `50506393` | all eleven steps ok |
+
+**The attention diagnosis, confirmed by `probe_sdpa.py` on the node**, with
+ESMC's own call (bool mask, bfloat16, H100, torch 2.11.0+cu130):
+
+| backend | result |
+|---|---|
+| default, cuDNN disabled | OK |
+| `CUDNN_ATTENTION` | FAIL — "No valid execution plans built" |
+| `EFFICIENT_ATTENTION` | OK |
+| `FLASH_ATTENTION` | FAIL — "No available kernel" |
+| `MATH` | OK |
+
+So the workaround is not covering up a deeper problem: two of torch's backends
+compute this call, and only cuDNN cannot plan it.
+
+### What the run establishes
+
+| Criterion | Evidence |
+|---|---|
+| The override decides the weights | `emb_generator.py` logged `Loading …/tcoarse_verify/esmc_link`, not the hardcoded `/gpfs/projects/bsc72/weights/ESMC-6B` |
+| The checkpoint loads whole | 6.35 B parameters; 0 missing, 0 unexpected, 0 mismatched keys, 0 errors |
+| The three unexecuted steps run | ESMC Embeddings 23.2 s, Sequence Predictor 3.7 s, Bimodal Predictor 3.8 s — all exit 0 |
+| No rows lost | metadata 55, energies 55, merged 55; str, seq and bi predictions 11 each, one per TCR |
+| Scores are well formed | seq and bi finite, inside [0, 1], 11 distinct values each |
+| The structure path is environment-independent | `tcoarse_str` **bit-identical** to the laptop reference: largest difference 0.000e+00 across all 11 TCRs |
+| An offline node fails fast | negative control exit 1 in 6 s, `Loading biohub/ESMC-6B` → "offline mode", "We couldn't connect". Not 124, so it failed rather than hung |
+| Nothing wrote into TCoaRse | `CHECKOUT CLEAN CHECK DONE` with no manifest difference |
+
+Timings, for sizing a real run: ESMC load 39 s cold from GPFS; 220 sequences
+(110 through ANARCI) embedded in 16 s on one H100; pyDock 55/55 in 13.2 s on 20
+CPUs, against 84.6 s on 4 laptop CPUs.
+
+### What it does not establish, and one thing to ask Alex
+
+**No score was checked against a reference**, because neither repository has
+one. "Well formed" is not "correct".
+
+Worth a look, and evidence for the open normalisation question: with
+un-normalized embeddings — `inference.nf`'s behaviour, which the blocks match —
+`tcoarse_seq` comes out **saturated for every TCR**, 0.999308 to 0.999998,
+while `tcoarse_bi` spreads sensibly over 0.196 to 0.710. Alex's own
+`emb_generator.sh` passes `-norm`. A classifier trained on normalized
+embeddings and scored on un-normalized ones is one explanation of a flat 0.9999,
+and it would be invisible in any shape or count check. Settling it needs the
+author, or a run of the same input both ways.
