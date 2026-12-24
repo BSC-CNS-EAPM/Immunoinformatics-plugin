@@ -53,6 +53,11 @@ export PATH=/gpfs/projects/bsc72/conda_envs/hmm/bin:$PATH
 export HF_HUB_OFFLINE=1
 export TRANSFORMERS_OFFLINE=1
 export HORUS_PATH="$RUN_ROOT/horus"
+# Switches off torch's cuDNN attention backend, which cannot plan ESMC's
+# boolean-mask call on this H100 (job 50505331). sdpa_fix/sitecustomize.py says
+# why at length. Python imports sitecustomize from anywhere on sys.path, and
+# the embeddings command prepends its own entry rather than replacing this one.
+export PYTHONPATH="$RUN_ROOT/plugin/devtools/mn5/sdpa_fix"
 
 echo "=============================================================="
 echo "Start   : $(date -Is)"
@@ -86,6 +91,11 @@ else
 fi
 
 echo "=============================================================="
+echo "Which attention backends work here?"
+echo "=============================================================="
+"$ENV_PY" "$RUN_ROOT/plugin/devtools/mn5/probe_sdpa.py" || echo "probe failed; continuing"
+
+echo "=============================================================="
 echo "Weight load check (Review Focus 6)"
 echo "=============================================================="
 "$ENV_PY" "$RUN_ROOT/plugin/devtools/mn5/check_esmc_weights.py" "$ESMC_LINK" --device cuda
@@ -94,6 +104,10 @@ echo "=============================================================="
 echo "Main run: the esmc group on test_af3"
 echo "=============================================================="
 rm -rf "$RUN_ROOT/jobA/run"
+# Its exit code is captured rather than left to `set -e`: in job 50505331 the
+# failing run took the negative control and the "did anything write into
+# TCoaRse" check down with it, which are the two checks a failed run most needs.
+MAIN_RC=0
 "$HARNESS_PY" "$HARNESS" \
     --layout test_af3 \
     --steps esmc \
@@ -102,7 +116,8 @@ rm -rf "$RUN_ROOT/jobA/run"
     --cpus "${SLURM_CPUS_PER_TASK:-20}" \
     --tcoarse "$TCOARSE_MN5" \
     --python "$ENV_PY" \
-    --work "$RUN_ROOT/jobA/run"
+    --work "$RUN_ROOT/jobA/run" || MAIN_RC=$?
+echo "MAIN RUN exit $MAIN_RC"
 
 echo "=============================================================="
 echo "Negative control: weights that are not there"
@@ -132,3 +147,6 @@ sha256sum -c ../TCoaRse.manifest.sha256 --quiet || echo "ABOVE: files differ fro
 echo "CHECKOUT CLEAN CHECK DONE"
 
 echo "End     : $(date -Is)"
+# The job's own exit code is the main run's, so sacct still says FAILED when
+# the pipeline failed, even though the checks after it all ran.
+exit "$MAIN_RC"
