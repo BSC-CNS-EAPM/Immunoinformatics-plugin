@@ -170,3 +170,57 @@ while `tcoarse_bi` spreads sensibly over 0.196 to 0.710. Alex's own
 embeddings and scored on un-normalized ones is one explanation of a flat 0.9999,
 and it would be invisible in any shape or count check. Settling it needs the
 author, or a run of the same input both ways.
+
+## The normalization question, measured (2026-12-24)
+
+Job `50507754`, plugin `1f8d627`, **COMPLETED 0:0 in 5 min 17 s**: the `esmc`
+group twice on one node, one model, same kernels, only `-norm` differing.
+
+**The control held.** `tcoarse_str` never touches the embeddings and came out
+identical in both runs, every TCR, difference `0.000000`. So nothing but
+normalization varied, and the comparison stands.
+
+**The embeddings really do differ**, read straight from the two HDF5 files
+(key `tcr_17_Epitope`, 110 keys each):
+
+| run | L2 | mean | abs max |
+|---|---|---|---|
+| un-normalized | 56.8793 | +0.01623 | 20.3750 |
+| normalized | 0.8470 | +0.00024 | 0.3047 |
+
+**What it does to the scores**, across the eleven TCRs:
+
+| score | un-normalized | normalized | largest change | ranking |
+|---|---|---|---|---|
+| `tcoarse_str` | 0.001271–0.305622 | identical | 0.000000 | unchanged |
+| `tcoarse_seq` | 0.999308–0.999998, **range 0.00069** | 0.080446–0.891196, range 0.81075 | 0.919462 | **changed** |
+| `tcoarse_bi` | 0.196315–0.710288 | 0.003068–0.429869 | 0.574942 | **changed** |
+
+### What this does and does not settle
+
+Still no reference output exists, so **neither run can be called correct**.
+
+But one of the two is observably uninformative, and that needs no ground truth
+to see: un-normalized, `tcoarse_seq` returns 0.9993–0.99999 across eleven TCRs
+whose structures, sequences and `tcoarse_str` scores differ by two orders of
+magnitude. A classifier whose output varies by 0.0007 across inputs that differ
+that much is reporting nothing about any of them, however confident 0.9999
+looks. Normalized, the same classifier on the same inputs spreads over 0.81 and
+puts the TCRs in a different order.
+
+So the plugin's current default — un-normalized, matching `inference.nf:15` —
+produces a degenerate `tcoarse_seq`, and moves `tcoarse_bi` substantially too.
+Note what that implies about the port: the **old** plugin normalized, the
+2026-12-23 work changed it to match `inference.nf`, and this is the first
+evidence about which of the two upstream disagreements was right.
+
+Two places now assert the opposite of what was measured, and must not be left
+standing whichever way this is resolved:
+
+- `Blocks/TCoaRse/Embeddings.py:67` — "the shipped classifiers are run on
+  embeddings that are not normalized"
+- `Blocks/TCoaRse/TCoaRsePipeline.py:773-774` — the same claim
+
+**This is for the author to settle**, because only the training runs know what
+the classifiers were fitted on. It is no longer a question with no evidence
+attached: `inference.nf` and the shipped classifiers cannot both be right.
