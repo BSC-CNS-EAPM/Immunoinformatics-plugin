@@ -177,7 +177,13 @@ carries each machine's conventions. Any other host gets a plain `sbatch` job
 array built from the settings above — one array task per job, dispatching on
 `SLURM_ARRAY_TASK_ID`. Only the paths in the configuration are then
 machine-specific, and *Check Setup* reports which of them the machine can see.
-This path has not yet been run against a non-BSC cluster.
+The walltime is checked against the formats `sbatch --time` documents before
+anything is written, so a malformed one is refused here rather than at
+submission.
+
+This path has not yet been run against a real non-BSC cluster.
+`devtools/dry_run_generic_slurm.py` renders the script it would submit for a
+host of your choosing, against a fake remote, and checks it; see the README.
 
 ---
 

@@ -52,7 +52,19 @@ The job settings are plain SLURM: *Partition* is free text, and *QoS*,
 *Account* and *Walltime* are there for clusters that want them separately.
 A cluster the plugin does not recognise gets a plain `sbatch` job array rather
 than being refused, so only the paths in the configuration are machine-specific.
-This has not been run against a non-BSC cluster yet.
+
+This has not been run against a real non-BSC cluster yet. What can be checked
+without one is, with a dry run that renders the script and submits nothing:
+
+```bash
+python devtools/dry_run_generic_slurm.py --host login01.hpc.example.edu \
+    --partition gpu --qos normal --account proj123 --walltime 02:00:00 --gpus 1
+```
+
+It runs the real combined block and the real launcher against a fake remote,
+prints the `sbatch` script that would have been uploaded and the commands that
+would have been run on the cluster, and checks the script. `--host
+glogin1.bsc.es` renders the MareNostrum one instead, to compare.
 
 ### Tests
 

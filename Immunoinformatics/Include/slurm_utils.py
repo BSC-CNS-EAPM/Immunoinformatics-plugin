@@ -14,6 +14,7 @@ a run folder on the remote, uploads the requested folders, and submits the job.
 
 import datetime
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -44,6 +45,41 @@ def _walltimeHoursMinutes(walltime: str):
         )
 
     return (hours, minutes)
+
+
+# The formats `sbatch --time` takes, from its own documentation: minutes,
+# minutes:seconds, hours:minutes:seconds, days-hours, days-hours:minutes and
+# days-hours:minutes:seconds.
+_SLURM_WALLTIME = re.compile(
+    r"""^(
+        \d+                      # minutes
+      | \d+:\d{1,2}              # minutes:seconds
+      | \d+:\d{1,2}:\d{1,2}      # hours:minutes:seconds
+      | \d+-\d{1,2}              # days-hours
+      | \d+-\d{1,2}:\d{1,2}      # days-hours:minutes
+      | \d+-\d{1,2}:\d{1,2}:\d{1,2}
+    )$""",
+    re.VERBOSE,
+)
+
+
+def _checkSlurmWalltime(walltime: str) -> str:
+    """
+    Refuse a walltime SLURM would not read, while the message can still say so.
+
+    The MareNostrum path parses the value into bsc_calculations' (hours,
+    minutes) and so rejects nonsense on the spot. A generic cluster takes the
+    string as written, and a malformed one is only found by sbatch, at
+    submission, after the upload, as "Invalid time specification".
+    """
+    text = str(walltime).strip()
+
+    if text.upper() in ("UNLIMITED", "INFINITE") or _SLURM_WALLTIME.match(text):
+        return text
+
+    raise Exception(
+        f"'{walltime}' is not a walltime. Write it as HH:MM:SS, e.g. 24:00:00."
+    )
 
 
 def writeGenericSlurmScript(
@@ -95,7 +131,7 @@ def writeGenericSlurmScript(
     if account:
         directives.append(f"#SBATCH --account={account}")
     if time:
-        directives.append(f"#SBATCH --time={time}")
+        directives.append(f"#SBATCH --time={_checkSlurmWalltime(time)}")
     if ntasks:
         directives.append(f"#SBATCH --ntasks={ntasks}")
     if cpus_per_task:

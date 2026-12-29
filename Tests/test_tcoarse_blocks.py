@@ -1787,6 +1787,59 @@ def test_the_generic_script_leaves_out_what_was_not_asked_for():
     assert "#SBATCH --array=1-1" in script
 
 
+def test_the_generic_script_refuses_a_walltime_slurm_cannot_read():
+    """
+    MareNostrum parses the walltime into bsc_calculations' (hours, minutes)
+    and so refuses nonsense on the spot. A generic cluster takes the string as
+    written, so a malformed one used to reach sbatch, after the upload, as
+    "Invalid time specification". Found by the dry run in
+    devtools/dry_run_generic_slurm.py.
+    """
+    directory = tempfile.mkdtemp()
+    cwd = os.getcwd()
+
+    try:
+        os.chdir(directory)
+
+        # Every format sbatch documents
+        for accepted in ("30", "30:00", "12:00:00", "2-12", "2-12:30", "2-12:30:00"):
+            slurm_utils.writeGenericSlurmScript(
+                ["echo one"],
+                script_name="calculation_script.sh",
+                job_name="my_run",
+                partition="compute",
+                time=accepted,
+            )
+
+            with open("calculation_script.sh", encoding="utf-8") as handle:
+                assert f"#SBATCH --time={accepted}" in handle.read(), accepted
+
+        os.remove("calculation_script.sh")
+
+        for refused in ("two hours", "12h", "", " 12:00:00 x"):
+            if not refused:
+                continue
+
+            try:
+                slurm_utils.writeGenericSlurmScript(
+                    ["echo one"],
+                    script_name="calculation_script.sh",
+                    job_name="my_run",
+                    partition="compute",
+                    time=refused,
+                )
+            except Exception as error:
+                assert "walltime" in str(error), refused
+            else:
+                raise AssertionError(f"'{refused}' was accepted")
+
+        # Nothing was written for any of them
+        assert not os.path.exists("calculation_script.sh")
+    finally:
+        os.chdir(cwd)
+        shutil.rmtree(directory, ignore_errors=True)
+
+
 def test_pydock_gets_a_temporary_folder_of_its_own():
     """
     worker_chunk.py puts its results in
