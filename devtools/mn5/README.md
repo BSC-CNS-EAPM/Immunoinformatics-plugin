@@ -224,3 +224,54 @@ standing whichever way this is resolved:
 **This is for the author to settle**, because only the training runs know what
 the classifiers were fitted on. It is no longer a question with no evidence
 attached: `inference.nf` and the shipped classifiers cannot both be right.
+
+## The relocated env and its dead console scripts (2026-12-29)
+
+Job 50790688, the first run with the three optional analyses enabled, failed
+after 1m 23s at step 4 of 15. Every `pdb_tools` call inside Quality Metrics
+exited **126**:
+
+```
+/bin/sh: .../f_conda_envs/esmc/bin/pdb_selchain:
+  /gpfs/projects/bsc72/aascunce/conda_envs/esmc/bin/python3: bad interpreter
+```
+
+The env was moved from `conda_envs/esmc` to `f_conda_envs/esmc` at some point,
+and conda writes the interpreter's absolute path into the shebang of every
+console script it installs. The old path no longer exists, so each of
+
+| Script | Needed by |
+|---|---|
+| `pdb_selchain`, `pdb_chain`, `pdb_reres`, `pdb_delhetatm` | Quality Metrics, Replica Consensus |
+| `DockQ` | Replica Consensus |
+
+is unrunnable, while `<env>/bin/python -m pdbtools.pdb_selchain` and
+`-m DockQ.DockQ` work perfectly: the packages are installed and intact, and
+only the entry-point scripts are broken. The env is the author's and
+**read-only to us**, so it is not fixed there.
+
+`pdbtools_shim/` holds a wrapper per script that reaches the same module
+through `-m`. Put it **first** on `PATH` and point it at the env's
+interpreter:
+
+```
+PATH=<plugin>/devtools/mn5/pdbtools_shim:<env>/bin:$PATH
+TCOARSE_SHIM_PYTHON=<env>/bin/python
+```
+
+`<env>/bin` goes on `PATH` too because `process_folder.py:410` and `:642` call
+a bare `python` for `pdockq.py` and `ipsae.py`, and those need the env's
+packages. The wrappers come first, so the broken console scripts beside that
+interpreter are never reached.
+
+**A `test -x` preflight does not catch this.** The files exist and carry the
+execute bit; only their shebang is dead. The dry run before job 50790688
+checked exactly that and passed. Check an interpreter by running it:
+
+```bash
+pdb_selchain --help >/dev/null 2>&1 || echo "pdb_tools is not runnable"
+```
+
+This belongs with whoever maintains the env; the shim is a workaround for one
+machine, like `sdpa_fix/` above it. Reinstalling `pdb_tools` and `DockQ` in
+place, or recreating the env at its current path, would retire it.
