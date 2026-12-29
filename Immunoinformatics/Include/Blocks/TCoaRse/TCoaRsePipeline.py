@@ -66,6 +66,8 @@ from tcoarse_steps import (  # type: ignore
 )
 
 from tcoarse_utils import (  # type: ignore
+    check_pdb_collisions,
+    check_prediction_coverage,
     ensure_produced,
     finish,
     job_cpus,
@@ -615,6 +617,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     _require_accepted_terms(block)
 
     af3_dir = _af3_dir(block)
+    check_pdb_collisions(block, af3_dir)
     prefix = output_prefix(block)
 
     cpus = job_cpus(block)
@@ -877,6 +880,7 @@ def final_tcoarse_pipeline(block: SlurmBlock):
     # that is required to exist
     predictions = ensure_produced(data["predictions"], "The TCoaRse predictions")
 
+    check_prediction_coverage(predictions)
     print(f"Predictions written to '{predictions}'")
 
     block.setOutput(predictions_output.id, predictions)

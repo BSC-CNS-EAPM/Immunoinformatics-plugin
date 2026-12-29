@@ -22,6 +22,7 @@ huge and it already lives on the machine that runs the jobs, so it is used as an
 absolute path there.
 """
 
+import csv
 import os
 import re
 import shlex
@@ -329,6 +330,66 @@ def stage(path: str) -> str:
     print(f"Copied '{source}' into the run folder")
 
     return name
+
+
+def check_pdb_collisions(block: SlurmBlock, folder: str) -> None:
+    """Reject direct PDB inputs that cp_models.py would silently collapse."""
+    # Only the top level is read for PDBs. Use the job's filesystem and keep
+    # filenames intact even when they contain spaces or newlines.
+    listing = block.remote.command(
+        f"find -H {shlex.quote(folder)} -mindepth 1 -maxdepth 1 -name '*.pdb' "
+        "! -name '.*' -print0",
+        mergeStdErr=False,
+    )
+    sources = {}
+    for path in listing.split("\0"):
+        name = os.path.basename(path)
+        if not name.endswith(".pdb"):
+            continue
+        stem = name[:-4]
+        # Mirror ca6dcf4's case-sensitive special case before the generic path.
+        match = re.search(r"(tcr_\d+).*_(\d+)$", stem)
+        if match:
+            dest = f"{match[1]}_{match[2]}.pdb"
+        elif "_" in stem and stem.rsplit("_", 1)[1].isdigit():
+            dest = name
+        else:
+            continue
+        if dest in sources:
+            raise ValueError(
+                f"Both {sources[dest]!r} and {name!r} map to {dest!r}. "
+                "Rename the PDB files to give each model a unique destination "
+                "before running TCoaRse."
+            )
+        sources[dest] = name
+
+
+def check_prediction_coverage(predictions: str) -> None:
+    """Compare final IDs with the exported metadata, which survives cleanup."""
+    def ids(path: str) -> typing.Set[str]:
+        with open(path, encoding="utf-8-sig", newline="") as stream:
+            rows = csv.DictReader(stream)
+            if "tcr_id" not in (rows.fieldnames or []):
+                raise ValueError(f"No tcr_id column in {path}")
+            return {row["tcr_id"] for row in rows if row["tcr_id"]}
+
+    metadata = os.path.join(os.path.dirname(predictions), "metadata.csv")
+    try:
+        expected = ids(metadata)
+        missing = expected - ids(predictions)
+    except (OSError, ValueError, csv.Error) as error:
+        print(f"Warning: could not check prediction coverage. {error}")
+        return
+
+    if missing:
+        sample = ", ".join(sorted(missing)[:10])
+        if len(missing) > 10:
+            sample += ", …"
+        print(
+            f"Warning: predictions are missing for {len(missing)} of "
+            f"{len(expected)} metadata IDs ({sample}). Check metadata.csv "
+            "for missing TCRA, TCRB, MHC_allele or Epitope values."
+        )
 
 
 def ensure_produced(path: str, what: str) -> str:

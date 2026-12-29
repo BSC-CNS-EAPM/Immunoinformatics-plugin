@@ -17,11 +17,15 @@ Run it with the environment that provides HorusAPI (the `horus` conda env):
 Set HORUS_PATH to point at a Horus checkout other than ~/GitHub/horus.
 """
 
+import contextlib
 import importlib
+import io
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
+from pathlib import Path
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 INCLUDE_DIR = os.path.join(REPO_ROOT, "Immunoinformatics", "Include")
@@ -553,7 +557,7 @@ def test_the_example_set_is_found_in_every_layout():
     local = os.path.join(root, "test_af3")
     os.makedirs(os.path.join(local, "tcr_17", "seed-444247451_sample-0"))
     open(
-        os.path.join(local, "tcr_17", "seed-444247451_sample-0", "tcr_17_model.cif"),
+        os.path.join(local, "tcr_17", "seed-444247451_sample-0", "tcr_17_seed-444247451_sample-0_model.cif"),
         "w",
     ).close()
 
@@ -1014,6 +1018,100 @@ def _pipeline_block(variables=None, responses=None, setup=None):
     return block
 
 
+def test_example_discovery_counts_bare_and_named_models_once():
+    from Pages import setup_tcoarse
+
+    root = Path(setup_tcoarse.EXAMPLE_SET_DIR_NAME)
+    seed = root / "demo" / "seed-42_sample-0"
+    seed.mkdir(parents=True)
+    (seed / "model.cif").touch()
+    assert setup_tcoarse._describe_example_set(".")["sample"] == ["demo"]
+    assert setup_tcoarse._af3_models(str(seed.parent)) == ["demo"]
+    (seed / "demo_seed-42_sample-0_model.cif").touch()
+    assert setup_tcoarse._af3_models(str(root)) == ["demo"]
+
+
+def test_example_discovery_ignores_wrong_sample_numbers():
+    from Pages import setup_tcoarse
+
+    seed = Path("demo/seed-42_sample-0")
+    seed.mkdir(parents=True)
+    (seed / "demo_seed-42_sample-1_model.cif").touch()
+    (seed / "model_cleaned.cif").touch()
+    assert setup_tcoarse._af3_models(".") == []
+
+
+def _local_command(command, **kwargs):
+    return subprocess.check_output(["sh", "-c", command], text=True)
+
+
+def test_pdb_collisions_stop_both_blocks_before_submission():
+    folder = Path("PDB inputs").resolve()
+    folder.mkdir()
+    for name in ("tcr_12_A_3.pdb", "tcr_12_B_3.pdb"):
+        (folder / name).touch()
+
+    for action in (block_module("CopyModels").initial_copy_models,
+                   block_module("TCoaRsePipeline").initial_tcoarse_pipeline):
+        block = _pipeline_block()
+        block.inputs["af3_dir"] = str(folder)
+        block.remote.command = _local_command
+        try:
+            action(block)
+        except ValueError as exc:
+            for name in ("tcr_12_A_3.pdb", "tcr_12_B_3.pdb", "tcr_12_3.pdb"):
+                assert name in str(exc)
+        else:
+            raise AssertionError("A colliding PDB pair was accepted")
+        assert block.launched is None
+
+
+def test_distinct_pdb_destinations_are_allowed():
+    block = _pipeline_block()
+    block.remote.command = _local_command
+    folder = Path(block.inputs["af3_dir"])
+    for name in ("tcr_12_A_3.pdb", "tcr_12_B_4.pdb", "TCR_12_B_3.pdb",
+                 ".tcr_12_3.pdb", "other_3.pdb"):
+        (folder / name).touch()
+    block_module("CopyModels").initial_copy_models(block)
+    assert "cp_models.py" in block.command
+
+
+def _export_tables(folder, predicted):
+    folder.mkdir(exist_ok=True)
+    (folder / "metadata.csv").write_text(
+        'tcr_id,model_number,MHC_allele\n001,0,A\n001,1,A\n"missing,2",0,\n'
+    )
+    (folder / "tcoarse_predictions.csv").write_text("tcr_id,score\n" + predicted)
+
+
+def test_pipeline_warns_about_missing_ids_after_cleanup():
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(setup={"clean_results": True, "open_results": False,
+                                   "outdir": "export"})
+    module.initial_tcoarse_pipeline(block)
+    _export_tables(Path("export"), "001,0.5\n")
+    with contextlib.redirect_stdout(io.StringIO()) as log:
+        module.final_tcoarse_pipeline(block)
+    assert "missing,2" in log.getvalue() and "1 of 2" in log.getvalue()
+    assert block.outputs["predictions"].endswith("tcoarse_predictions.csv")
+
+
+def test_final_output_checks_ids_even_when_row_counts_match():
+    module = block_module("FinalOutput")
+    block = FakeBlock(variables={"open_results": False}, config=base_config())
+    block.extraData["final_dir"] = "final_results"
+    folder = Path("final_results")
+    _export_tables(folder, '1,0.2\n"missing,2",0.7\n')
+    with contextlib.redirect_stdout(io.StringIO()) as log:
+        module.final_final_output(block)
+    assert "001" in log.getvalue() and "Warning" in log.getvalue()
+    _export_tables(folder, '"missing,2",0.7\n001,0.5\n')
+    with contextlib.redirect_stdout(io.StringIO()) as log:
+        module.final_final_output(block)
+    assert "Warning" not in log.getvalue()
+
+
 def test_the_pipeline_runs_every_model_by_default():
     module = block_module("TCoaRsePipeline")
     block = _pipeline_block()
@@ -1405,14 +1503,8 @@ def test_the_intermediates_are_removed_last_and_only_on_request():
 
 def test_pipeline_passes_one_chain_map_to_both_scripts():
     """
-    In ae599e4 both contact_maps.py and energetic_scorer.py read the chain
-    map as tcra:tcrb:peptide:mhc:b2m -- each assigns cm[3] to the MHC and
-    cm[4] to the B2M. The pipeline therefore hands both the same string.
-
-    The help text of energetic_scorer.py still advertises the reverse
-    order, and a reader who follows it swaps the MHC with the B2M and
-    silently zeroes every TCR-MHC and peptide-MHC contact. The code, not
-    the help text, is what this pins.
+    Both scripts use TCRa:TCRb:peptide:MHC:B2M. The help in ca6dcf4 now
+    agrees with the parser. Swapping the last two chains loses TCR-MHC contacts.
     """
     module = block_module("TCoaRsePipeline")
 

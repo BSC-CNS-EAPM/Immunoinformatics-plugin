@@ -16,6 +16,7 @@ from tcoarse_steps import FINAL_OUTPUT_DIR, final_output_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
+    check_prediction_coverage,
     ensure_produced,
     finish,
     launch,
@@ -214,6 +215,7 @@ def final_final_output(block: SlurmBlock):
         os.path.join(final_dir, "tcoarse_predictions.csv"), "The predictions"
     )
 
+    check_prediction_coverage(predictions)
     print(f"Results written to '{final_dir}'")
 
     if variable_or(block, open_results_variable, True):

@@ -14,6 +14,7 @@ from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
     output_prefix,
+    check_pdb_collisions,
     ensure_produced,
     finish,
     job_cpus,
@@ -49,6 +50,7 @@ def initial_copy_models(block: SlurmBlock):
     """
 
     af3_dir = required_input(block, af3_dir_variable)
+    check_pdb_collisions(block, af3_dir)
     prefix = output_prefix(block)
 
     pdb_dir = f"{prefix}_pdb"

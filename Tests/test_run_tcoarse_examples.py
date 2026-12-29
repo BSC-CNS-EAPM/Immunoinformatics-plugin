@@ -101,8 +101,8 @@ def test_the_esmc_group_runs_every_step_the_bimodal_one_needs():
         "cp_models.py",
         "metadata_from_str.py",
         "contact_maps.py",
-        # Not run_pydock.py: the plugin drives pyDock through its own chunk
-        # scripts, because run_pydock.py hardcodes chunk_id to 0.
+        # Horus drives the chunk scripts directly to control CPUs, the image,
+        # chunk size and per-run temporary storage.
         "worker_chunk.py",
         "energetic_scorer.py",
         "merge_energies.py",

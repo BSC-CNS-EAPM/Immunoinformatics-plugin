@@ -55,12 +55,16 @@ accepted, and a folder may even mix them.
 test_af3/                     <- this folder is what you select
 ├── tcr_17/
 │   ├── seed-444247451_sample-0/
-│   │   ├── tcr_17_..._model.cif
+│   │   ├── tcr_17_seed-444247451_sample-0_model.cif
 │   │   └── tcr_17_..._confidences.json
 │   └── …
 ├── tcr_18/
 └── …
 ```
+
+From TCoaRse `ca6dcf4`, a seed folder can also contain `model.cif`. If both
+names are present, the sample-specific file takes precedence. You can also
+select a single job folder containing the seed folders directly.
 
 **An AlphaFold Server download** — the `*_model_N.cif` files with their
 `*_job_request.json`, either in one folder or one folder per job. These are
@@ -70,6 +74,12 @@ inside the flow folder.
 **A plain folder of PDB files**, named `<tcr_id>_<model_number>.pdb`. The model
 number is the integer after the **last** underscore, so `TCR_12_A_3.pdb` is
 model 3 of TCR `TCR_12_A`. Several models per TCR, or a single one, both work.
+
+For lowercase names containing `tcr_<digits>`, TCoaRse keeps that ID and
+the final model number. For example, `tcr_12_A_3.pdb` and `tcr_12_B_3.pdb`
+both become `tcr_12_3.pdb`. *Copy Models* and the combined pipeline check
+for these collisions before submission and report both filenames. Rename
+them to preserve unique IDs, for example `TCR_12_A_3.pdb` and `TCR_12_B_3.pdb`.
 
 The three example sets of the TCoaRse checkout,
 `examples/inference/test_af3`, `test_af3_server` and `test_pdbs`, are the same
@@ -432,8 +442,9 @@ of the prediction. A diagnostic branch, nothing consumes it downstream.
 
 ### Energetic Scorer · `tcoarse_energetic_scorer`
 
-Scores the TCR–peptide, TCR–MHC and peptide–MHC contacts with the TCoaRse
-statistical potentials.
+Scores TCR–peptide and TCR–MHC contacts. From `ca6dcf4`, the scorer reads
+`tcr_p_potential.csv` and `tcr_mhc_potential.csv`. The intermediate energy
+table no longer includes the 28 peptide–MHC columns (`e_pmhc_*`, `c_pmhc_*`).
 
 - **Runs** `energetic_scorer.py`
 - **Inputs** — *Contact maps folder*, *PDB folder*
@@ -441,8 +452,7 @@ statistical potentials.
   *IO workers* (8)
 - **Outputs** — *TCoaRse energies* → `<name>_tcoarse_energies.csv`
 - The chain map is `tcra:tcrb:peptide:mhc:b2m`, the same order *Contact Maps*
-  takes. The script's `-chains` help text advertises the reverse order; it is
-  wrong, and following it zeroes every TCR-MHC and peptide-MHC contact.
+  takes. The scorer's `-chains` help matches this order from `ca6dcf4`.
 
 ### Merge Energies · `tcoarse_merge_energies`
 
@@ -498,6 +508,13 @@ metric without it rather than letting the job fail on argparse.
 ---
 
 ## 6. Results
+
+The combined pipeline and *Final Output* compare the unique `tcr_id` values
+in the exported `metadata.csv` and `tcoarse_predictions.csv`. A warning lists up
+to ten missing IDs and the total count. Results remain available. Check for
+missing `TCRA`, `TCRB`, `MHC_allele` or `Epitope` values, which can exclude a
+TCR from the final table. This check covers IDs present in metadata, even
+after intermediate files are deleted. It does not validate individual scores.
 
 With *Show results* enabled, the predictor blocks load their CSV into the
 plugin's results page (the same table view the PredIG blocks use), so you can
@@ -561,11 +578,10 @@ kept in step with them.
 What differs is how the work is driven, and only in ways that affect what you
 get back:
 
-- **pyDock runs over every chunk.** The plugin generates its own `config.yaml`
-  and loops over the chunks, because `run_pydock.py` hardcodes `chunk_id = 0`
-  and writes its config into the installation folder, which a shared install
-  does not allow. The Singularity image is a setting rather than a fixed GPFS
-  path.
+- **pyDock settings come from Horus.** Both implementations process every
+  chunk and write a run-specific configuration as of `ca6dcf4`. Horus calls
+  the chunk scripts directly to set the Singularity image, modules, CPUs
+  and chunk size, and to isolate temporary files between runs.
 - **Results are prefixed with the flow name**, not with the name of the input
   folder. Name the flow after the dataset to get the filenames `inference.nf`
   would produce.

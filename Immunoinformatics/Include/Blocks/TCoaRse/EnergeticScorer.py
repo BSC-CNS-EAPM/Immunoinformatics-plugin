@@ -131,8 +131,8 @@ energeticScorerBlock = SlurmBlock(
     id="tcoarse_energetic_scorer",
     name="Energetic Scorer",
     description=(
-        "Score the TCR-pMHC contacts with the TCoaRse statistical potentials "
-        "(TCR-peptide, TCR-MHC and peptide-MHC)."
+        "Score TCR-peptide and TCR-MHC contacts with the TCoaRse "
+        "statistical potentials."
     ),
     initialAction=initial_energetic_scorer,
     finalAction=final_energetic_scorer,

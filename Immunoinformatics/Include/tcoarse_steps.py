@@ -360,10 +360,7 @@ def checked_chain_map(chain_map: str) -> str:
 
     Both contact_maps.py and energetic_scorer.py read the map as
     tcra:tcrb:peptide:mhc:b2m, assigning cm[3] to the MHC and cm[4] to the
-    B2M, so the same string serves both. The help text of energetic_scorer.py
-    advertises the reverse order; following it swaps the MHC with the B2M and
-    silently zeroes every TCR-MHC and peptide-MHC contact, so the code is what
-    this follows.
+    B2M. The same string serves both scripts.
 
     A shorter map would not fail either script outright -- it would raise an
     IndexError deep in a worker, or quietly score the wrong chains -- so the

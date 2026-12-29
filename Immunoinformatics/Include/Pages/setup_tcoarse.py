@@ -263,7 +263,7 @@ EXAMPLE_SET_DIR_NAME = os.path.join("examples", "inference", "test_af3")
 def _af3_models(af3_dir: str) -> typing.List[str]:
     """
     The entries of `af3_dir` that cp_models.py would read, whichever of the
-    three layouts it holds: a local AlphaFold3 run (<job>/seed-*/*_model.cif),
+    three layouts it holds: a local AlphaFold3 run (model.cif or *_model.cif),
     an AlphaFold Server download (<job>/*_model_N.cif, or those files directly
     in the folder) or plain PDB files named <tcr_id>_<model_number>.pdb.
     """
@@ -271,15 +271,30 @@ def _af3_models(af3_dir: str) -> typing.List[str]:
 
     entries = sorted(os.listdir(af3_dir))
 
-    jobs = [
-        name
-        for name in entries
-        if os.path.isdir(os.path.join(af3_dir, name))
-        and (
-            glob.glob(os.path.join(af3_dir, name, "seed-*", "*_model.cif"))
-            or glob.glob(os.path.join(af3_dir, name, "*_model_*.cif"))
-        )
-    ]
+    def has_local_models(folder: str) -> bool:
+        # Match cp_models.iter_seeded_models in ca6dcf4. Count each job once,
+        # even if a seed has both the short and sample-specific filename.
+        for seed in glob.iglob(os.path.join(glob.escape(folder), "seed-*")):
+            match = re.fullmatch(r"seed-\d+_sample-(\d+)", os.path.basename(seed))
+            if not match:
+                continue
+            suffix = f"*sample-{int(match[1])}_model.cif"
+            if os.path.isfile(os.path.join(seed, "model.cif")) or glob.glob(
+                os.path.join(glob.escape(seed), suffix)
+            ):
+                return True
+        return False
+
+    jobs = []
+    if has_local_models(af3_dir):
+        jobs.append(os.path.basename(os.path.abspath(af3_dir)))
+    for name in entries:
+        folder = os.path.join(af3_dir, name)
+        if os.path.isdir(folder) and (
+            has_local_models(folder)
+            or glob.glob(os.path.join(glob.escape(folder), "*_model_*.cif"))
+        ):
+            jobs.append(name)
 
     if jobs:
         return jobs

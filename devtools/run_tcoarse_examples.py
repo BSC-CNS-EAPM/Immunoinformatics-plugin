@@ -430,6 +430,9 @@ def main() -> int:
                 full = os.path.join(outdir, name)
                 print(f"  {name}  ({os.path.getsize(full)} bytes)")
 
+    if outcomes.get("final") is True:
+        tcoarse_utils.check_prediction_coverage(os.path.join(outdir, "tcoarse_predictions.csv"))
+
     return 0 if all(outcome is not False for outcome in outcomes.values()) else 1
 
 
