@@ -119,6 +119,41 @@ def _safe_extract_tar(archive, destination: str) -> None:
         tar_file.extractall(destination)
 
 
+def _replace_with_extracted(archive, suffix: str, destination: str) -> None:
+    """
+    Extract `archive` and put it in place of whatever `destination` holds.
+
+    A second upload replaces the first, so a corrected archive does not get
+    merged into what the previous one left behind. It is extracted beside the
+    destination first and only swapped in once it is whole: a refused archive
+    -- one with an unsafe path, or one that unpacks to more than the limit --
+    then leaves the predictions already uploaded exactly where they were,
+    instead of deleting them and leaving the block pointing at nothing.
+    """
+    import shutil
+
+    staging = destination + ".incoming"
+
+    if os.path.exists(staging):
+        shutil.rmtree(staging)
+
+    os.makedirs(staging)
+
+    try:
+        if suffix == ".zip":
+            _safe_extract_zip(archive, staging)
+        else:
+            _safe_extract_tar(archive, staging)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+    if os.path.exists(destination):
+        shutil.rmtree(destination)
+
+    os.rename(staging, destination)
+
+
 def _af3_root(extracted: str) -> str:
     """
     The folder the pipeline should run on, inside what was extracted.
@@ -141,8 +176,6 @@ def upload_af3():
     """
     Take an archive of the AF3 predictions and extract it into the flow folder.
     """
-    import shutil
-
     from flask import jsonify, request
     from werkzeug.exceptions import RequestEntityTooLarge
 
@@ -211,17 +244,7 @@ def upload_af3():
 
         destination = os.path.join(work_dir, UPLOAD_DIR_NAME)
 
-        # A second upload replaces the first, so a corrected archive does not
-        # get merged into whatever the previous one left behind
-        if os.path.exists(destination):
-            shutil.rmtree(destination)
-
-        os.makedirs(destination, exist_ok=True)
-
-        if suffix == ".zip":
-            _safe_extract_zip(archive.stream, destination)
-        else:
-            _safe_extract_tar(archive.stream, destination)
+        _replace_with_extracted(archive.stream, suffix, destination)
 
         af3_dir = _af3_root(destination)
 

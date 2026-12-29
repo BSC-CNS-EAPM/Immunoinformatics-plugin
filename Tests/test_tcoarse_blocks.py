@@ -721,6 +721,83 @@ def test_an_uploaded_asset_is_recognised_or_refused():
             raise AssertionError(f"'{rejected}' was accepted")
 
 
+def test_a_refused_archive_leaves_the_previous_upload_alone():
+    """
+    The upload endpoint replaces what the last archive left behind. It must
+    not do so until the new one has been extracted whole: an archive refused
+    for an unsafe path used to delete the predictions already uploaded, and
+    the block was left pointing at a folder that no longer existed.
+    """
+    import io
+    import tarfile
+
+    sys.path.insert(0, os.path.join(INCLUDE_DIR, "Pages"))
+    import setup_tcoarse  # type: ignore
+
+    def archive(*names: str) -> io.BytesIO:
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w") as tar:
+            for name in names:
+                info = tarfile.TarInfo(name)
+                info.size = 2
+                tar.addfile(info, io.BytesIO(b"x\n"))
+        raw.seek(0)
+        return raw
+
+    with tempfile.TemporaryDirectory() as work_dir:
+        destination = os.path.join(work_dir, setup_tcoarse.UPLOAD_DIR_NAME)
+
+        setup_tcoarse._replace_with_extracted(
+            archive("af3/tcr_1/model.cif"), ".tar", destination
+        )
+        assert os.path.isfile(os.path.join(destination, "af3", "tcr_1", "model.cif"))
+
+        try:
+            setup_tcoarse._replace_with_extracted(
+                archive("../escaped.txt"), ".tar", destination
+            )
+        except Exception as error:
+            assert "unsafe path" in str(error)
+        else:
+            raise AssertionError("the escaping archive was accepted")
+
+        # The refused archive wrote nothing, here or outside the destination,
+        # and what was already there survived
+        assert os.path.isfile(os.path.join(destination, "af3", "tcr_1", "model.cif"))
+        assert not os.path.exists(os.path.join(work_dir, "escaped.txt"))
+        assert sorted(os.listdir(work_dir)) == [setup_tcoarse.UPLOAD_DIR_NAME]
+
+        # A good second archive does replace the first
+        setup_tcoarse._replace_with_extracted(
+            archive("af3/tcr_2/model.cif"), ".tar", destination
+        )
+        assert os.listdir(os.path.join(destination, "af3")) == ["tcr_2"]
+
+
+def test_the_page_calls_its_endpoints_relatively():
+    """
+    A page is served under /plugins/pages/<page id>/, and Flask registers its
+    endpoints under that prefix. A call written with a leading slash goes to
+    the server root instead, where nothing answers it: `store_asset` was
+    written that way and every "bring your own model" upload got a 405,
+    reported in the page as "The file could not be stored".
+    """
+    import re
+
+    page = Path(REPO_ROOT, "src", "SetupTCoaRse", "pages", "Setup.TCoaRse.tsx")
+    source = page.read_text(encoding="utf-8")
+
+    calls = re.findall(r"""["'](/?tcoarse_api/[a-z_]+/)["']""", source)
+
+    assert calls, "the page calls no tcoarse_api endpoint at all"
+
+    for url in calls:
+        assert not url.startswith("/"), (
+            f"'{url}' is absolute: it would post to the server root, not to "
+            "the page's endpoint"
+        )
+
+
 def test_embeddings_on_cpu():
     module = block_module("Embeddings")
     block = FakeBlock(

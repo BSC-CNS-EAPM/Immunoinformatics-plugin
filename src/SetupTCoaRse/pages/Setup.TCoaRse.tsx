@@ -331,7 +331,10 @@ export function SetupTCoaRseMain() {
       body.append("asset", file);
       body.append("flow_path", parent?.horus?.getFlow?.()?.path ?? "");
 
-      const response = await fetch("/tcoarse_api/store_asset/", {
+      // Relative, like the other two calls: the page is served under
+      // /plugins/pages/<page id>/, and a leading slash would post to the
+      // server root, where the endpoint is not registered (405).
+      const response = await fetch("tcoarse_api/store_asset/", {
         method: "POST",
         body,
       });
