@@ -1792,6 +1792,115 @@ def test_the_setup_check_writes_a_report_when_everything_is_in_place():
     assert "/opt/envs/tcoarse/bin/python" in written
 
 
+def test_a_step_that_writes_nothing_does_not_report_ok():
+    """
+    Job 50790688 (2026-12-29) wrote "3/15 Quality Metrics OK" after every
+    seed had failed and no metrics CSV existed. The step exited 0 because
+    process_folder.py swallows its per-seed errors, so `set -e` never fired
+    and the next step died on the missing file instead.
+    """
+    module = block_module("TCoaRsePipeline")
+
+    script = "\n".join(
+        [
+            "set -e",
+            module._step(3, 15, "Quality Metrics", "true", "status.tsv",
+                         produces=["results/metrics.csv"]),
+        ]
+    )
+
+    done = subprocess.run(["/bin/sh", "-c", script], check=False,
+                          capture_output=True, text=True)
+
+    assert done.returncode != 0
+    assert "results/metrics.csv" in done.stderr
+    assert "Quality Metrics" in done.stderr
+    assert not os.path.exists("status.tsv")
+
+
+def test_a_step_that_writes_an_empty_output_does_not_report_ok():
+    """
+    A header-only CSV is the same failure wearing a hat: pandas reads it,
+    the next step gets zero rows, and nothing says why.
+    """
+    module = block_module("TCoaRsePipeline")
+
+    script = "\n".join(
+        [
+            "set -e",
+            module._step(3, 15, "Quality Metrics",
+                         "mkdir -p results && : > results/metrics.csv",
+                         "status.tsv", produces=["results/metrics.csv"]),
+        ]
+    )
+
+    done = subprocess.run(["/bin/sh", "-c", script], check=False,
+                          capture_output=True, text=True)
+
+    assert done.returncode != 0
+    assert not os.path.exists("status.tsv")
+
+
+def test_a_step_that_writes_its_output_reports_ok():
+    module = block_module("TCoaRsePipeline")
+
+    script = "\n".join(
+        [
+            "set -e",
+            module._step(3, 15, "Quality Metrics",
+                         "mkdir -p results && echo id,pdockq > results/metrics.csv",
+                         "status.tsv", produces=["results/metrics.csv"]),
+        ]
+    )
+
+    subprocess.run(["/bin/sh", "-c", script], check=True,
+                   capture_output=True, text=True)
+
+    with open("status.tsv", encoding="utf-8") as handle:
+        assert handle.read() == "3/15\tQuality Metrics\tOK\n"
+
+
+def test_a_step_with_no_declared_output_is_unchanged():
+    """
+    Steps whose product is a folder, a tarball or several files keep the
+    plain wrapper: the guard is only claimed where a single file is known.
+    """
+    module = block_module("TCoaRsePipeline")
+
+    script = "\n".join(["set -e", module._step(1, 15, "Copy Models", "true", "status.tsv")])
+
+    subprocess.run(["/bin/sh", "-c", script], check=True, capture_output=True, text=True)
+
+    with open("status.tsv", encoding="utf-8") as handle:
+        assert handle.read() == "1/15\tCopy Models\tOK\n"
+
+
+def test_the_pipeline_guards_the_outputs_of_the_optional_analyses():
+    """
+    The three optional analyses are the ones that broke, and every one of
+    them hands a file to a later step.
+    """
+    module = block_module("TCoaRsePipeline")
+    block = _pipeline_block(setup={"quality": True, "similarity": True,
+                                   "consensus": True},
+                            responses={"confidences": CONFIDENCE_HIT})
+
+    module.initial_tcoarse_pipeline(block)
+    command = block.command
+
+    for name, produced in [
+        ("Quality Metrics", "_metrics.csv"),
+        ("Quality Tier", "_quality.csv"),
+        ("AF3 Similarities", "sim_seq.csv"),
+        ("Replica Consensus", "_pairwise_dockq.csv"),
+    ]:
+        step = command.split(f"] {name} ##########")[1].split("##########")[0]
+        assert "test -s" in step, name
+        assert produced in step.split("test -s")[1].splitlines()[0], name
+        # The guard has to come before the line that claims success
+        assert step.index("test -s") < step.index("\tOK"), name
+
+
 # ==========================#
 # Runner
 # ==========================#

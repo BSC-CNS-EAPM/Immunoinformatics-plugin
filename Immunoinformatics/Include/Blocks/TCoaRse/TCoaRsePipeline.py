@@ -587,7 +587,14 @@ def _write_pydock_config(block: SlurmBlock, pdb_dir: str) -> str:
     )
 
 
-def _step(number: int, total: int, name: str, body: str, status_file: str) -> str:
+def _step(
+    number: int,
+    total: int,
+    name: str,
+    body: str,
+    status_file: str,
+    produces: typing.Optional[typing.Sequence[str]] = None,
+) -> str:
     """
     Wrap a step of the pipeline with its banner and its status line.
 
@@ -595,12 +602,34 @@ def _step(number: int, total: int, name: str, body: str, status_file: str) -> st
     the banner right above the error names it. The status file is what is left
     behind afterwards: it lists the steps that did complete, which is the same
     information once the console has scrolled away.
+
+    `set -e` only catches a step that reports its failure. Some of TCoaRse's
+    scripts do not: job 50790688 (2026-12-29) lost every seed of Quality
+    Metrics to a broken interpreter, and `process_folder.py`, which catches
+    each seed's error and carries on, still exited 0 with no CSV written. The
+    step wrote "3/15 Quality Metrics OK" and the pipeline went on to die two
+    lines later inside Quality Tier, on a `FileNotFoundError` that named the
+    missing file but not the reason. So where a step's product is a single
+    known file, it is checked here: an absent or empty file fails the step
+    that was supposed to write it, under the banner that names it.
     """
+    guards = [
+        # || with an explicit exit, because `set -e` does not apply inside a
+        # condition. POSIX sh: the job's script has no bashisms.
+        f"test -s {shlex.quote(path)} || {{ "
+        f'echo "[{number}/{total}] {name}: produced no {path}" >&2; '
+        f"exit 1; }}"
+        for path in (produces or [])
+    ]
+
     return "\n".join(
         [
             f'echo ""',
             f'echo "########## [{number}/{total}] {name} ##########"',
             body,
+        ]
+        + guards
+        + [
             f'echo "{number}/{total}\t{name}\tOK" >> {status_file}',
             f'echo "[{number}/{total}] {name}: done"',
         ]
@@ -825,6 +854,27 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     total = len(steps)
 
+    # What each step must leave behind for the next one, checked in the script
+    # itself (see `_step`). Only single, known files are listed: the steps
+    # whose product is a folder (Copy Models, Contact Maps) are left to the
+    # checks the final action already makes on the downloaded run. A step
+    # missing from here keeps the plain wrapper.
+    produced = {
+        "Structure Metadata": [metadata_csv],
+        "Quality Metrics": [metrics_csv],
+        "Quality Tier": [quality_csv],
+        "AF3 Similarities": [sim_seq_csv, sim_str_csv],
+        "Replica Consensus": [dockq_csv],
+        "pyDock Energies": [pydock_tar],
+        "Energetic Scorer": [energies_csv],
+        "Merge Energies": [merged_csv],
+        "ESMC Embeddings": [embeddings_h5],
+        "Structure Predictor": [str_predictions],
+        "Sequence Predictor": [seq_predictions],
+        "Bimodal Predictor": [bi_predictions],
+        "Final Output": [predictions],
+    }
+
     clean = bool(_setting(block, "clean_results", clean_results_variable, False))
 
     command = "\n".join(
@@ -834,7 +884,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             f"mkdir -p {results_dir}",
         ]
         + [
-            _step(number, total, name, body, status_file)
+            _step(number, total, name, body, status_file, produced.get(name))
             for number, (name, body) in enumerate(steps, start=1)
         ]
         + [f'echo ""', f'echo "The TCoaRse pipeline finished the {total} steps"']
