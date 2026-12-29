@@ -757,6 +757,38 @@ def test_predictor_esmc():
     assert block.outputs["esmc_predictions_csv"].endswith("_esmc_predictions.csv")
 
 
+def test_pydock_keeps_container_logs_visible():
+    import yaml
+
+    path = tcoarse_steps.write_pydock_config("pdb", "image.sif", ["bindEy"], 10)
+    config = yaml.safe_load(Path(path).read_text())
+    # worker_chunk.py defaults to discarding both streams if this key is absent.
+    assert config.get("suppress_pydock_logs", True) is False
+
+
+def test_pydock_unsets_pythonhome_only_for_its_step():
+    """An empty PYTHONHOME breaks the container's Python 2.7 site import."""
+    driver = Path("pydock")
+    driver.mkdir()
+    (driver / "01_make_manifest.py").touch()
+    (driver / "02_make_chunks.py").write_text(
+        "mkdir -p pydock_output/chunks && touch pydock_output/chunks/chunk_000000.tsv"
+    )
+    (driver / "03_validate_chain_mapping.py").touch()
+    (driver / "worker_chunk.py").write_text(
+        'printf "%s" "${PYTHONHOME-unset}" > worker_home\n'
+        'mkdir -p pydock_output/archives/shards/test\n'
+        'tar -cf pydock_output/archives/shards/test/chunk_000000.tar -T /dev/null\n'
+    )
+    config = dict(base_config(), tcoarse_dir=os.getcwd(), tcoarse_python="/bin/sh")
+    command = tcoarse_steps.pydock_command(FakeBlock(config=config), "config.yaml", "out.tar", 1)
+    script = command + '\nprintf "%s" "${PYTHONHOME-unset}" > next_home\n'
+    subprocess.run(["/bin/sh", "-c", script], check=True,
+                   env=dict(os.environ, PYTHONHOME="", TMPDIR=os.getcwd()))
+    assert Path("worker_home").read_text() == "unset"
+    assert Path("next_home").read_text() == ""
+
+
 def test_pydock_processes_every_chunk():
     module = block_module("PyDockEnergies")
     block = FakeBlock(

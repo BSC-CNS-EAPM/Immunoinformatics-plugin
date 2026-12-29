@@ -73,8 +73,7 @@ def write_pydock_config(
         "keep_file_patterns:",
         '  - "*.ene"',
         "copy_pdbs_to_tmpdir: true",
-        "suppress_stdout: true",
-        "suppress_stderr: true",
+        "suppress_pydock_logs: false",
         'chain_mapping_json: ""',
         'chain_mapping_key_mode: "exact"',
         "",
@@ -293,6 +292,11 @@ def pydock_command(
             # instead of carrying on and packing an incomplete archive. Setting
             # it again inside the pipeline script is harmless.
             "set -e",
+            # Singularity inherits even an empty PYTHONHOME, which prevents
+            # pyDock's Python 2.7 from importing site. Scope both this change
+            # and the temporary directory to the pyDock step.
+            "(",
+            "unset PYTHONHOME",
             f"rm -rf {PYDOCK_OUTPUT_DIR} {PYDOCK_STAGING_DIR}",
             # worker_chunk.py keeps each complex's results in
             #   $TMPDIR/pydock_array_${SLURM_JOB_ID:-local}_<chunk>
@@ -336,6 +340,7 @@ def pydock_command(
             # Only once the archive is packed: on a failure `set -e` stops
             # above this and the folder is left to be read.
             'rm -rf "$TCOARSE_PYDOCK_TMP"',
+            ")",
         ]
     )
 
