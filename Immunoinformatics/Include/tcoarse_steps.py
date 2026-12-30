@@ -563,7 +563,7 @@ def predictor_seq_command(
     return (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_tcoarse_seq.py'))}"
         f" -df {metadata_csv}"
-        f" -emb {embeddings_h5}"
+        f" -emb {shlex.quote(embeddings_h5)}"
         f" -m {shlex.quote(str(model))}"
         f" -out {predictions}"
     )
@@ -582,7 +582,7 @@ def predictor_bi_command(
     return (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_tcoarse_bi.py'))}"
         f" -df {merged_csv}"
-        f" -emb {embeddings_h5}"
+        f" -emb {shlex.quote(embeddings_h5)}"
         f" -m {shlex.quote(str(model))}"
         f" -out {predictions}"
     )

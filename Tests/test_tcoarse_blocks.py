@@ -1275,11 +1275,15 @@ def test_the_pipeline_runs_the_sequence_model_alone():
     assert "emb_generator.py" in command
     assert "predictor_tcoarse_seq.py" in command
 
+    # The rerun preamble preserves a previous pydock_energies.csv. No
+    # pyDock configuration, worker or final output flag is needed here.
+    assert "pydock_config.yaml" not in block.uploads
     for script in (
         "contact_maps.py",
         "energetic_scorer.py",
         "merge_energies.py",
-        "pydock",
+        "worker_chunk.py",
+        " -pydock ",
         "predictor_tcoarse_str.py",
         "predictor_tcoarse_bi.py",
     ):
@@ -2029,6 +2033,183 @@ def test_the_pipeline_guards_the_outputs_of_the_optional_analyses():
         assert produced in step.split("test -s")[1].splitlines()[0], name
         # The guard has to come before the line that claims success
         assert step.index("test -s") < step.index("\tOK"), name
+
+
+def _rejected_pipeline(setup, message, **kwargs):
+    block = _pipeline_block(setup=setup, **kwargs)
+    try:
+        block_module("TCoaRsePipeline").initial_tcoarse_pipeline(block)
+    except ValueError as error:
+        assert message.lower() in str(error).lower(), str(error)
+        assert block.launched is None
+        return
+    raise AssertionError(f"Pipeline accepted {setup}")
+
+
+def test_pipeline_rejects_unsafe_or_overlapping_output_folders():
+    Path("linked").symlink_to(Path.cwd().parent, target_is_directory=True)
+    for intermediate, final in [
+        ("run", "run"), ("run", "run/final"), ("run/work", "run"),
+        (".", "final"), ("../work", "final"), ("work", "/tmp/out"),
+        ("linked/work", "final"), ("work", "linked/final"),
+        ("af3_outputs", "final"), ("work", "tcoarse_assets"),
+        ("work other", "final"), ("work", "a/../final"),
+    ]:
+        _rejected_pipeline(
+            dict(results_dir=intermediate, outdir=final, clean_results=True), "folder"
+        )
+
+
+def test_cleanup_preserves_unrelated_files_and_predictions():
+    block = _pipeline_block(setup=dict(
+        results_dir="run/work", outdir="run/final", clean_results=True,
+    ))
+    block_module("TCoaRsePipeline").initial_tcoarse_pipeline(block)
+    keep = Path("run/work/notes")
+    keep.parent.mkdir(parents=True)
+    keep.write_text("keep")
+    prediction = Path(block.extraData["predictions"])
+    prediction.parent.mkdir(parents=True)
+    prediction.write_text("result")
+    touch(block.extraData["metadata_csv"])
+    touch(block.extraData["pdb_dir"], directory=True)
+    extracted = Path(block.extraData["pydock_tar"]).with_suffix("")
+    extracted.mkdir()
+    (extracted / "model.ene").write_text("energy")
+    cleanup = block.command.split('echo "Removing the intermediates', 1)[1].split("\n", 1)[1]
+    subprocess.run(["sh", "-ec", cleanup], check=True)
+    assert keep.read_text() == "keep" and prediction.read_text() == "result"
+    assert not Path(block.extraData["metadata_csv"]).exists()
+    assert not Path(block.extraData["pdb_dir"]).exists()
+    assert not extracted.exists()
+
+
+def test_rerun_separates_old_model_directories():
+    block = _pipeline_block(setup={"models": "str"})
+    block_module("TCoaRsePipeline").initial_tcoarse_pipeline(block)
+    previous = Path(block.extraData["pdb_dir"])
+    previous.mkdir(parents=True)
+    (previous / "old.pdb").write_text("old")
+    stale = Path("final_results/model_quality_metrics.csv")
+    stale.parent.mkdir()
+    stale.write_text("obsolete")
+    preamble = block.command.split('echo "##########', 1)[0]
+    subprocess.run(["sh", "-ec", preamble], check=True)
+    assert not previous.exists() and not stale.exists()
+    assert next(Path.cwd().glob(".tcoarse-previous.*/model_quality_metrics.csv")).is_file()
+    assert next(Path.cwd().glob(".tcoarse-previous.*/*/old.pdb")).read_text() == "old"
+
+
+def test_stale_step_outputs_cannot_pass_a_rerun():
+    module = block_module("TCoaRsePipeline")
+    Path("old.csv").write_text("stale")
+    step = module._step(1, 1, "Similarity", "echo fresh > new.csv",
+                        "status.tsv", ["new.csv", "old.csv"])
+    failure = subprocess.run(["sh", "-ec", step], capture_output=True, text=True)
+    assert failure.returncode and "old.csv" in failure.stderr
+    assert not Path("status.tsv").exists()
+
+
+def test_pipeline_validates_every_selected_contact_model():
+    for models, override in [
+        ("str,bi", "str_model"), ("str,seq,bi", "bi_model"),
+        ("str", "bi_model"), ("bi", "str_model"),
+    ]:
+        _rejected_pipeline({
+            "models": models, "energy_threshold": 5, "potential": "/pot_5",
+            override: "/custom.json",
+        }, "classifier")
+
+
+def test_explicit_empty_selection_cannot_start_all_models():
+    for selection in ("", "  ", ",", None):
+        _rejected_pipeline({"models": selection}, "at least one")
+    _rejected_pipeline({}, "at least one", variables={"models": ""})
+
+
+def test_legacy_structure_model_and_explicit_replacement():
+    for extra, expected in [
+        ({}, "/legacy.json"),
+        ({"str_model": "/new.json"}, "/new.json"),
+        ({"str_model": ""}, "/opt/tcoarse/pretrained_models/tcoarse_str.json"),
+    ]:
+        block = _pipeline_block(setup={"models": "str", "model": "/legacy.json", **extra})
+        block_module("TCoaRsePipeline").initial_tcoarse_pipeline(block)
+        assert f"-m {expected} " in block.command
+
+
+def test_gpu_count_is_a_real_combined_block_variable():
+    block = block_module("TCoaRsePipeline").tcoarsePipelineBlock.copy()
+    assert "gpus" in block.variables
+    block._updateVariables({"gpus": 2})
+    assert block.variables["gpus"] == 2
+    _rejected_pipeline({}, "GPU count", variables={"gpus": -1})
+
+
+def test_remote_stages_only_selected_uploaded_assets():
+    from unittest.mock import patch
+
+    root = Path("tcoarse_assets").absolute()
+    potential = root / "archive" / "pot_5"
+    potential.mkdir(parents=True)
+    (potential / "weights").write_text("potential")
+    (root / "unused.json").write_text("unused")
+    (root / "my model.json").write_text("classifier")
+    block = _pipeline_block(setup={
+        "models": "str,seq", "str_model": str(root / "my model.json"),
+        "seq_model": "/cluster/seq.json", "bi_model": str(root / "unused.json"),
+        "potential": str(potential), "energy_threshold": 5,
+    })
+    block.remote.isLocal = False
+    module = block_module("TCoaRsePipeline")
+
+    def record(block, command, upload):
+        import shlex
+        files = [Path(p) for p in upload if Path(p).is_dir()]
+        assert len(files) == 1
+        assert {p.read_text() for p in files[0].rglob("*") if p.is_file()} == {
+            "classifier", "potential"
+        }
+        for script, flag, content in [
+            ("predictor_tcoarse_str.py", "-m", "classifier"),
+            ("energetic_scorer.py", "-pot", "potential"),
+        ]:
+            args = shlex.split(next(line for line in command.splitlines() if script in line))
+            path = Path(args[args.index(flag) + 1])
+            assert not path.is_absolute() and path.is_relative_to(files[0])
+            assert (path / "weights" if path.is_dir() else path).read_text() == content
+        assert "-m /cluster/seq.json" in command
+        assert str(root) not in command
+
+    with patch.object(module, "launch", side_effect=record) as launch:
+        module.initial_tcoarse_pipeline(block)
+        launch.assert_called_once()
+    assert (root / "unused.json").read_text() == "unused"
+
+
+def test_remote_missing_upload_fails_before_submission():
+    block = _pipeline_block(setup={
+        "models": "seq", "seq_model": str(Path("tcoarse_assets/missing.json").absolute()),
+    })
+    block.remote.isLocal = False
+    try:
+        block_module("TCoaRsePipeline").initial_tcoarse_pipeline(block)
+    except ValueError as error:
+        assert "missing.json" in str(error) and block.launched is None
+    else:
+        raise AssertionError("Missing classifier accepted")
+
+
+def test_remote_refuses_local_af3_upload_after_remote_change():
+    block = _pipeline_block(setup={"af3_dir": str(Path("af3_upload/set").absolute())})
+    block.inputs.clear()
+    block.remote.isLocal = False
+    try:
+        block_module("TCoaRsePipeline").initial_tcoarse_pipeline(block)
+    except ValueError as error:
+        assert "AF3" in str(error) and not block.launched
+    else:
+        raise AssertionError("A local AF3 upload was sent as a remote path")
 
 
 # ==========================#

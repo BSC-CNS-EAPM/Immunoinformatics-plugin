@@ -457,7 +457,7 @@ def launchCalculationAction(
     cpus_per_task = block.variables.get("cpus_per_task")
     # Only the blocks that expose the GPUs variable request them; the rest keep
     # the cluster defaults.
-    gpus = block.variables.get("gpus")
+    gpus = block.variables.get("gpus") or None
     simulationName = block.variables.get("folder_name")
     scriptName = block.variables.get("script_name", "calculation_script.sh")
 

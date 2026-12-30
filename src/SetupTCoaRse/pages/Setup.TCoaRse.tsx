@@ -73,6 +73,18 @@ const MODEL_ORDER = ["str", "seq", "bi"];
 const MAX_ARCHIVE_BYTES = 3 * 1024 ** 3;
 
 /** Bytes as the closest readable unit, e.g. "412.3 MB". */
+function canSetThreshold(settings: TCoaRseSettings) {
+  const models = settings.models.split(",").map((name) => name.trim());
+  const structure = models.includes("str");
+  const bimodal = models.includes("bi");
+  return Boolean(
+    settings.potential.trim() &&
+      (structure || bimodal) &&
+      (!structure || settings.str_model.trim()) &&
+      (!bimodal || settings.bi_model.trim()),
+  );
+}
+
 function formatBytes(bytes: number): string {
   const units = ["B", "kB", "MB", "GB"];
   let value = bytes;
@@ -91,7 +103,7 @@ export function SetupTCoaRseMain() {
   const [saved, setSaved] = useState(false);
   const [archive, setArchive] = useState<File | null>(null);
   const [phase, setPhase] = useState<"idle" | "uploading" | "extracting">(
-    "idle"
+    "idle",
   );
   const [sent, setSent] = useState(0);
   const uploadRequest = useRef<XMLHttpRequest | null>(null);
@@ -119,7 +131,8 @@ export function SetupTCoaRseMain() {
   // Local. The canvas hands the block to this page along with the variable.
   const selectedRemote: string | undefined =
     window.horusVariable?.getVariable?.()?.block?.selectedRemote;
-  const exampleOffered = Boolean(exampleSet) && selectedRemote === "Local";
+  const local = selectedRemote === "Local";
+  const exampleOffered = Boolean(exampleSet) && local;
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [assetError, setAssetError] = useState<string | null>(null);
   const [storing, setStoring] = useState<string | null>(null);
@@ -134,9 +147,10 @@ export function SetupTCoaRseMain() {
 
       // The structure classifier used to be saved as `model`. Carry an older
       // page's value over, so a flow saved before the rename still applies it.
-      if (saved.model.trim() && !saved.str_model.trim()) {
+      if (!("str_model" in variable.value) && saved.model) {
         saved.str_model = saved.model;
       }
+      saved.model = "";
 
       setSettings(saved);
     }
@@ -149,12 +163,13 @@ export function SetupTCoaRseMain() {
 
   const update = <K extends keyof TCoaRseSettings>(
     key: K,
-    value: TCoaRseSettings[K]
+    value: TCoaRseSettings[K],
   ) => setSettings((current) => ({ ...current, [key]: value }));
 
-  /** Set the AF3 folder from anywhere but the example set, dropping that origin. */
-  const setAf3Dir = (af3_dir: string) =>
-    setSettings((current) => ({ ...current, af3_dir, af3_source: "" }));
+  const setAf3Dir = (
+    af3_dir: string,
+    af3_source: TCoaRseSettings["af3_source"] = "",
+  ) => setSettings((current) => ({ ...current, af3_dir, af3_source }));
 
   /**
    * Pick the folder with the native explorer of Horus.
@@ -169,7 +184,7 @@ export function SetupTCoaRseMain() {
     });
 
     if (picked) {
-      setAf3Dir(picked);
+      setAf3Dir(picked, "browse");
       setUploadInfo(null);
       setUploadError(null);
     }
@@ -247,7 +262,13 @@ export function SetupTCoaRseMain() {
       uploadRequest.current = null;
       setPhase("idle");
 
-      let data: { ok?: boolean; msg?: string; af3_dir?: string; folders?: number; sample?: string[] };
+      let data: {
+        ok?: boolean;
+        msg?: string;
+        af3_dir?: string;
+        folders?: number;
+        sample?: string[];
+      };
 
       try {
         data = JSON.parse(request.responseText);
@@ -261,11 +282,11 @@ export function SetupTCoaRseMain() {
         return;
       }
 
-      setAf3Dir(data.af3_dir ?? "");
+      setAf3Dir(data.af3_dir ?? "", "upload");
       setUploadInfo(
         `Extracted ${data.folders} folders${
           data.sample?.length ? ` (${data.sample.join(", ")}...)` : ""
-        }`
+        }`,
       );
     };
 
@@ -287,32 +308,28 @@ export function SetupTCoaRseMain() {
 
   const cancelUpload = () => uploadRequest.current?.abort();
 
-  /**
-   * The threshold is only meaningful with a model of your own: the pretrained
-   * one was fit on features built at the default. Clearing the model puts the
-   * threshold back, so a value set for a custom model is never left behind to
-   * be used silently with the pretrained one.
-   */
-  /** The predictors asked for, as the block parses them. */
   const models = settings.models
     .split(",")
     .map((name) => name.trim())
     .filter(Boolean);
 
-  const setModels = (chosen: string[]) =>
-    update("models", MODEL_ORDER.filter((name) => chosen.includes(name)).join(","));
+  const thresholdUnlocked = canSetThreshold(settings);
+  const setOverride = (
+    key: "models" | "str_model" | "bi_model" | "potential",
+    value: string,
+  ) =>
+    setSettings((current) => {
+      const next = { ...current, [key]: value };
+      return canSetThreshold(next)
+        ? next
+        : { ...next, energy_threshold: DEFAULTS.energy_threshold };
+    });
 
-  /**
-   * R7: the threshold describes the potential. The potentials are fitted at
-   * one contact threshold and named after it -- pot_7 is the 7 A one -- so
-   * changing it only means something when a potential is supplied together
-   * with a classifier that reads contacts. A sequence classifier reads none.
-   */
-  const hasOwnPotential = Boolean(settings.potential.trim());
-  const hasContactModel = Boolean(
-    settings.str_model.trim() || settings.bi_model.trim()
-  );
-  const thresholdUnlocked = hasOwnPotential && hasContactModel;
+  const setModels = (chosen: string[]) =>
+    setOverride(
+      "models",
+      MODEL_ORDER.filter((name) => chosen.includes(name)).join(","),
+    );
 
   /**
    * Store a classifier or a potentials archive next to the flow and point the
@@ -321,7 +338,7 @@ export function SetupTCoaRseMain() {
    */
   const storeAsset = async (
     target: "str_model" | "seq_model" | "bi_model" | "potential",
-    file: File
+    file: File,
   ) => {
     setAssetError(null);
     setStoring(target);
@@ -358,19 +375,9 @@ export function SetupTCoaRseMain() {
     }
   };
 
-  /** Keep the threshold at its default while it is not editable. */
-  const setOverride = (key: "str_model" | "bi_model" | "potential", value: string) =>
-    setSettings((current) => {
-      const next = { ...current, [key]: value };
-      const unlocked =
-        Boolean(next.potential.trim()) &&
-        Boolean(next.str_model.trim() || next.bi_model.trim());
-
-      return unlocked
-        ? next
-        : { ...next, energy_threshold: DEFAULTS.energy_threshold };
-    });
-
+  const localInputOnRemote = !local && Boolean(settings.af3_source);
+  const ready =
+    settings.af3_dir.trim() && !localInputOnRemote && models.length > 0;
   const busy = phase !== "idle";
   const percent = archive && archive.size ? (sent / archive.size) * 100 : 0;
 
@@ -439,112 +446,112 @@ export function SetupTCoaRseMain() {
           </Group>
 
           <Stack gap="xs">
-          <Group align="flex-end" gap="xs" wrap="nowrap">
-            <TextInput
-              required
-              style={{ flex: 1 }}
-              label="AF3 outputs folder"
-              description="Folder holding the AlphaFold3 predictions, one subfolder per TCR."
-              placeholder="/path/to/af3_outputs"
-              value={settings.af3_dir}
-              onChange={(event) => setAf3Dir(event.currentTarget.value)}
-            />
-            <Button
-              variant="default"
-              leftSection={<IconFolderOpen size={16} />}
-              onClick={browseFolder}
-            >
-              Browse...
-            </Button>
-            {exampleOffered && exampleSet && (
-              <Button
-                variant="light"
-                leftSection={<IconFlask size={16} />}
-                onClick={loadExampleSet}
-                disabled={busy}
-              >
-                Load example set
-              </Button>
-            )}
-          </Group>
-
-          <Text size="xs" c="dimmed">
-            Browse picks a folder on the machine running Horus. Upload an
-            archive instead when the predictions live somewhere else.
-            {exampleOffered &&
-              exampleSet &&
-              ` Load example set uses the ${exampleSet.folders} TCRs shipped with TCoaRse on this server.`}
-            {exampleSet &&
-              !exampleOffered &&
-              " The example set is only available when the block runs on Local."}
-          </Text>
-
-          <Group align="flex-end" gap="xs" wrap="nowrap">
-            <FileInput
-              style={{ flex: 1 }}
-              label="Or upload an archive"
-              description="A .tar, .tar.gz, .tgz or .zip of the AF3 outputs folder, up to 3 GB (3.5 GB once unpacked)."
-              placeholder="Choose an archive..."
-              accept=".tar,.tar.gz,.tgz,.tar.bz2,.tar.xz,.zip"
-              value={archive}
-              onChange={setArchive}
-              disabled={busy}
-            />
-            <Button
-              leftSection={
-                busy ? <Loader size={16} /> : <IconUpload size={16} />
-              }
-              disabled={!archive || busy}
-              onClick={uploadArchive}
-            >
-              {busy ? "Working..." : "Upload"}
-            </Button>
-            {busy && (
-              <Button variant="default" color="red" onClick={cancelUpload}>
-                Cancel
-              </Button>
-            )}
-          </Group>
-
-          {busy && (
-            <Stack gap={4}>
-              <Progress
-                value={phase === "uploading" ? percent : 100}
-                animated={phase === "extracting"}
-                striped={phase === "extracting"}
+            <Group align="flex-end" gap="xs" wrap="nowrap">
+              <TextInput
+                required
+                style={{ flex: 1 }}
+                label="AF3 outputs folder"
+                description="Folder holding the AlphaFold3 predictions, one subfolder per TCR."
+                placeholder="/path/to/af3_outputs"
+                value={settings.af3_dir}
+                onChange={(event) => setAf3Dir(event.currentTarget.value)}
               />
-              <Group justify="space-between">
-                <Text size="xs" c="dimmed">
-                  {phase === "uploading"
-                    ? `Uploading... ${percent.toFixed(0)}%`
-                    : "Extracting on the server..."}
-                </Text>
-                {phase === "uploading" && archive && (
+              <Button
+                variant="default"
+                leftSection={<IconFolderOpen size={16} />}
+                disabled={!local}
+                onClick={browseFolder}
+              >
+                Browse...
+              </Button>
+              {exampleOffered && exampleSet && (
+                <Button
+                  variant="light"
+                  leftSection={<IconFlask size={16} />}
+                  onClick={loadExampleSet}
+                  disabled={busy}
+                >
+                  Load example set
+                </Button>
+              )}
+            </Group>
+
+            <Text size="xs" c="dimmed">
+              {local
+                ? "Browse for a folder on the Horus server or upload an archive."
+                : "Enter the AF3 folder path on the selected remote. Browse and AF3 archive uploads are available on Local only."}
+              {exampleOffered &&
+                exampleSet &&
+                ` Load example set uses the ${exampleSet.folders} TCRs shipped with TCoaRse on this server.`}
+              {localInputOnRemote && " Replace the local input before running."}
+            </Text>
+
+            <Group align="flex-end" gap="xs" wrap="nowrap">
+              <FileInput
+                style={{ flex: 1 }}
+                label="Or upload an archive"
+                description="A .tar, .tar.gz, .tgz or .zip of the AF3 outputs folder, up to 3 GB (3.5 GB once unpacked)."
+                placeholder="Choose an archive..."
+                accept=".tar,.tar.gz,.tgz,.tar.bz2,.tar.xz,.zip"
+                value={archive}
+                onChange={setArchive}
+                disabled={!local || busy}
+              />
+              <Button
+                leftSection={
+                  busy ? <Loader size={16} /> : <IconUpload size={16} />
+                }
+                disabled={!local || !archive || busy}
+                onClick={uploadArchive}
+              >
+                {busy ? "Working..." : "Upload"}
+              </Button>
+              {busy && (
+                <Button variant="default" color="red" onClick={cancelUpload}>
+                  Cancel
+                </Button>
+              )}
+            </Group>
+
+            {busy && (
+              <Stack gap={4}>
+                <Progress
+                  value={phase === "uploading" ? percent : 100}
+                  animated={phase === "extracting"}
+                  striped={phase === "extracting"}
+                />
+                <Group justify="space-between">
                   <Text size="xs" c="dimmed">
-                    {formatBytes(sent)} / {formatBytes(archive.size)}
+                    {phase === "uploading"
+                      ? `Uploading... ${percent.toFixed(0)}%`
+                      : "Extracting on the server..."}
                   </Text>
-                )}
-              </Group>
-            </Stack>
-          )}
+                  {phase === "uploading" && archive && (
+                    <Text size="xs" c="dimmed">
+                      {formatBytes(sent)} / {formatBytes(archive.size)}
+                    </Text>
+                  )}
+                </Group>
+              </Stack>
+            )}
 
-          {uploadError && (
-            <Alert
-              icon={<IconAlertTriangle />}
-              color="red"
-              variant="light"
-              withCloseButton
-              onClose={() => setUploadError(null)}
-            >
-              {uploadError}
-            </Alert>
-          )}
+            {uploadError && (
+              <Alert
+                icon={<IconAlertTriangle />}
+                color="red"
+                variant="light"
+                withCloseButton
+                onClose={() => setUploadError(null)}
+              >
+                {uploadError}
+              </Alert>
+            )}
 
-          {uploadInfo && (
-            <Alert icon={<IconCircleCheck />} color="green" variant="light">
-              {uploadInfo}
-            </Alert>
-          )}
+            {uploadInfo && (
+              <Alert icon={<IconCircleCheck />} color="green" variant="light">
+                {uploadInfo}
+              </Alert>
+            )}
           </Stack>
         </Card>
 
@@ -653,7 +660,9 @@ export function SetupTCoaRseMain() {
           <Stack gap="md">
             <Text size="xs" c="dimmed">
               Each of these overrides what the installation is configured with,
-              for this run only. Leave one empty to use the shipped default.
+              for this run only. Leave a field empty to use the shipped default.
+              Uploaded classifiers and potentials travel with the job. Enter
+              manual paths as they appear on the machine running the job.
             </Text>
 
             <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
@@ -666,16 +675,18 @@ export function SetupTCoaRseMain() {
                     setOverride("str_model", event.currentTarget.value)
                   }
                 />
-              <FileInput
-                size="xs"
-                mt={4}
-                clearable
-                accept=".json"
-                placeholder={storing === "str_model" ? "Storing..." : "or upload a file"}
-                disabled={storing !== null}
-                leftSection={<IconUpload size={12} />}
-                onChange={(file) => file && storeAsset("str_model", file)}
-              />
+                <FileInput
+                  size="xs"
+                  mt={4}
+                  clearable
+                  accept=".json"
+                  placeholder={
+                    storing === "str_model" ? "Storing..." : "or upload a file"
+                  }
+                  disabled={storing !== null}
+                  leftSection={<IconUpload size={12} />}
+                  onChange={(file) => file && storeAsset("str_model", file)}
+                />
               </div>
 
               <div>
@@ -687,16 +698,18 @@ export function SetupTCoaRseMain() {
                     update("seq_model", event.currentTarget.value)
                   }
                 />
-              <FileInput
-                size="xs"
-                mt={4}
-                clearable
-                accept=".json"
-                placeholder={storing === "seq_model" ? "Storing..." : "or upload a file"}
-                disabled={storing !== null}
-                leftSection={<IconUpload size={12} />}
-                onChange={(file) => file && storeAsset("seq_model", file)}
-              />
+                <FileInput
+                  size="xs"
+                  mt={4}
+                  clearable
+                  accept=".json"
+                  placeholder={
+                    storing === "seq_model" ? "Storing..." : "or upload a file"
+                  }
+                  disabled={storing !== null}
+                  leftSection={<IconUpload size={12} />}
+                  onChange={(file) => file && storeAsset("seq_model", file)}
+                />
               </div>
 
               <div>
@@ -708,16 +721,18 @@ export function SetupTCoaRseMain() {
                     setOverride("bi_model", event.currentTarget.value)
                   }
                 />
-              <FileInput
-                size="xs"
-                mt={4}
-                clearable
-                accept=".json"
-                placeholder={storing === "bi_model" ? "Storing..." : "or upload a file"}
-                disabled={storing !== null}
-                leftSection={<IconUpload size={12} />}
-                onChange={(file) => file && storeAsset("bi_model", file)}
-              />
+                <FileInput
+                  size="xs"
+                  mt={4}
+                  clearable
+                  accept=".json"
+                  placeholder={
+                    storing === "bi_model" ? "Storing..." : "or upload a file"
+                  }
+                  disabled={storing !== null}
+                  leftSection={<IconUpload size={12} />}
+                  onChange={(file) => file && storeAsset("bi_model", file)}
+                />
               </div>
 
               <div>
@@ -730,16 +745,18 @@ export function SetupTCoaRseMain() {
                     setOverride("potential", event.currentTarget.value)
                   }
                 />
-              <FileInput
-                size="xs"
-                mt={4}
-                clearable
-                accept=".zip,.tar,.tar.gz,.tgz"
-                placeholder={storing === "potential" ? "Storing..." : "or upload a file"}
-                disabled={storing !== null}
-                leftSection={<IconUpload size={12} />}
-                onChange={(file) => file && storeAsset("potential", file)}
-              />
+                <FileInput
+                  size="xs"
+                  mt={4}
+                  clearable
+                  accept=".zip,.tar,.tar.gz,.tgz"
+                  placeholder={
+                    storing === "potential" ? "Storing..." : "or upload a file"
+                  }
+                  disabled={storing !== null}
+                  leftSection={<IconUpload size={12} />}
+                  onChange={(file) => file && storeAsset("potential", file)}
+                />
               </div>
             </SimpleGrid>
 
@@ -770,7 +787,7 @@ export function SetupTCoaRseMain() {
               description={
                 thresholdUnlocked
                   ? "Distance threshold of the energetic scorer, in angstrom. Match it to the potentials you supplied."
-                  : `Fixed at ${DEFAULTS.energy_threshold} A. The potentials are fitted at one threshold and named after it, so this is only editable with a potentials folder and a structure or bimodal classifier of your own.`
+                  : `Fixed at ${DEFAULTS.energy_threshold} A. The potentials are fitted at one threshold and named after it, so supply potentials and a matching classifier for every selected structure or bimodal predictor.`
               }
               min={1}
               disabled={!thresholdUnlocked}
@@ -778,7 +795,7 @@ export function SetupTCoaRseMain() {
               onChange={(value) =>
                 update(
                   "energy_threshold",
-                  Number(value) || DEFAULTS.energy_threshold
+                  Number(value) || DEFAULTS.energy_threshold,
                 )
               }
             />
@@ -805,7 +822,7 @@ export function SetupTCoaRseMain() {
               />
               <TextInput
                 label="Intermediates folder"
-                description="The PDBs, contact maps and energies."
+                description="Use separate relative folders inside the run folder. Use letters, digits, dots, underscores or hyphens."
                 value={settings.results_dir}
                 onChange={(event) =>
                   update("results_dir", event.currentTarget.value)
@@ -832,19 +849,20 @@ export function SetupTCoaRseMain() {
           </Stack>
         </Card>
 
-
         <Divider />
 
         <Group justify="space-between" align="center">
           <Text size="xs" c="dimmed">
-            {settings.af3_dir.trim()
-              ? "Ready to run."
-              : "Set the AF3 outputs folder to continue."}
+            {!models.length
+              ? "Select at least one predictor."
+              : ready
+                ? "Ready to run."
+                : "Set the AF3 folder for this machine."}
           </Text>
           <Button
             size="md"
             leftSection={<IconPlayerPlay size={16} />}
-            disabled={!settings.af3_dir.trim() || busy}
+            disabled={!ready || busy || storing !== null}
             onClick={() => setSaved(true)}
           >
             Save configuration
@@ -900,10 +918,10 @@ function ConfigurationSaved({
           </Group>
 
           <Text size="sm" c="dimmed" mb="md">
-            TCoaRse evaluates and scores TCR-pMHC structures that already
-            exist. It does not predict or generate structures. Its input is the
-            output of AlphaFold3, whose terms restrict how that output may be
-            used, so please confirm both points below before running.
+            TCoaRse evaluates and scores TCR-pMHC structures that already exist.
+            It does not predict or generate structures. Its input is the output
+            of AlphaFold3, whose terms restrict how that output may be used, so
+            please confirm both points below before running.
           </Text>
 
           <Stack gap="sm">
@@ -945,7 +963,8 @@ function ConfigurationSaved({
           rightSection={<IconArrowUpRight size={16} />}
           disabled={!canRun}
           onClick={async () => {
-            const placedID = await window.horusVariable?.getVariable()?.placedID;
+            const placedID =
+              await window.horusVariable?.getVariable()?.placedID;
 
             if (placedID) {
               parent.horus.executeFlow({ placedID });

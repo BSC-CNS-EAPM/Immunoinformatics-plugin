@@ -159,7 +159,7 @@ Each block carries the shared Slurm variables:
 | **Walltime** | Optional `HH:MM:SS`. Empty lets the cluster apply its default, which on MareNostrum is the queue's cap |
 | **CPUs** | tasks requested; running locally, how many jobs run in parallel |
 | **CPUs per task** | CPUs of the task — **this is what sets `--workers`** in the scripts |
-| **GPUs** | *ESMC Embeddings* only: `--gres gpu:N`, needs an `acc_*` partition |
+| **GPUs** | *TCoaRse* and *ESMC Embeddings* support `--gres=gpu:N`. Request 1 for CUDA embeddings on generic SLURM. The combined block defaults to 0, leaving the choice to the site (MN5 assigns one on `acc_*`). |
 | **Environment variables** | extra `export K=V` lines in the job |
 | **Script name** | name of the generated submission script |
 | **Remove remote folder on finish** | delete the run folder on the remote after downloading |
@@ -274,10 +274,15 @@ only one that wants a GPU.
 The **contact threshold** is tied to the potentials: the folders are named
 after the threshold they were fitted at (`pot_7` is the 7 Å one), and
 `inference.nf` hardcodes `-t 7` to match the `pot_7` it ships. So it is only
-editable when a potentials folder is supplied **together with** a structure or
-a bimodal classifier — the two that read contacts. A sequence classifier reads
-none, so it does not unlock the field, and asking anyway is refused with the
-reason rather than quietly scoring with a mismatched threshold.
+editable when you supply potentials and a matching classifier for **every
+selected contact predictor**. Selecting both structure and bimodal requires
+both classifiers. Sequence alone cannot use a custom threshold.
+
+The combined block stages selected classifier and potential uploads with the
+remote job. Paths entered manually must be readable on the execution host.
+AF3 archive uploads and Browse are local to the Horus server. For cluster
+runs enter the remote AF3 path directly. Clearing all predictors prevents
+submission. Older flows with no model selection still default to all three.
 
 The quality assessment is the only one with a prerequisite: its metrics come
 from the confidence JSONs, so it cannot run on a plain folder of PDB files.
@@ -546,10 +551,15 @@ and `--results_dir`:
 └── <name>_pipeline_status.tsv         <- which steps completed
 ```
 
-*Delete the intermediates* removes `results/` once the deliverables are written,
-never before, and never on a failed step — which is exactly when you want what it
-holds. The status file stays either way, so a cleaned run still says how far it
-got.
+Use separate, non-overlapping relative subfolders of the run directory.
+Use letters, digits, underscores, dots and hyphens in folder names. Symbolic
+links and parent directory references are refused.
+
+*Delete the intermediates* removes this run’s generated intermediates after
+success and removes the folder only if empty. The status file stays. On a
+local rerun, earlier exports and generated model, staging and contact map
+directories move under `.tcoarse-previous.*` before processing. Each step clears its
+expected files before execution so stale files cannot count as success.
 
 ### The standalone blocks
 

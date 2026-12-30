@@ -26,11 +26,16 @@ completes, so a failed run shows exactly how far it got.
 """
 
 import os
+import re
 import shlex
+import shutil
+import tempfile
+import typing
+from contextlib import ExitStack
+from pathlib import Path
 
 # The threshold pot_7 was fitted at, which inference.nf hardcodes
 DEFAULT_ENERGY_THRESHOLD = 7
-import typing
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
 
@@ -85,7 +90,7 @@ from tcoarse_utils import (  # type: ignore
     variable_or,
 )
 
-from Pages.setup_tcoarse import setup_tcoarse_page  # type: ignore
+from Pages.setup_tcoarse import ASSET_DIR_NAME, UPLOAD_DIR_NAME, setup_tcoarse_page  # type: ignore
 
 
 # ==========================#
@@ -467,6 +472,12 @@ def _af3_dir(block: SlurmBlock) -> str:
     # runs on Local. The setup page only offers it then, but the remote can be
     # changed after the folder was chosen.
     from_page = not block.inputs.get(af3_dir_variable.id)
+    if from_page and not block.remote.isLocal and (
+        _setup(block).get("af3_source") in ("upload", "browse")
+        or Path(os.path.abspath(af3_dir)).is_relative_to(Path.cwd() / UPLOAD_DIR_NAME)
+    ):
+        raise ValueError("The AF3 folder is local to Horus. Enter its path on the remote or select Local.")
+
     if from_page and _setup(block).get("af3_source") == "example" and not block.remote.isLocal:
         raise Exception(
             "The example set is on the machine running Horus, so it can only be "
@@ -511,6 +522,7 @@ def _checked_threshold(
     potential: typing.Optional[str],
     own_str_model: typing.Optional[str],
     own_bi_model: typing.Optional[str],
+    models: typing.Set[str],
 ) -> int:
     """
     The contact threshold, refused unless changing it means something.
@@ -518,9 +530,8 @@ def _checked_threshold(
     The potentials are named after the threshold they were fitted at -- pot_7
     is the 7 A one -- and inference.nf hardcodes `-t 7` to match the pot_7 it
     ships. So the threshold is not free: it describes the potential. Changing
-    it is only meaningful when a potential is supplied together with a
-    classifier that reads contacts, which is the structure one or the bimodal
-    one. A sequence classifier reads no contacts at all.
+    it requires an override for each selected classifier that reads the
+    shared contact features. A sequence classifier reads no contacts.
     """
     threshold = int(_setting(
         block, "energy_threshold", energy_threshold_variable, 7
@@ -537,14 +548,16 @@ def _checked_threshold(
             f"threshold at {DEFAULT_ENERGY_THRESHOLD}."
         )
 
-    if not (own_str_model or own_bi_model):
-        raise Exception(
-            f"The contact threshold is {threshold}, but no structure or "
-            f"bimodal classifier was supplied. Only those two read the "
-            f"contacts the potentials score; a sequence classifier does not, "
-            f"so the threshold would change nothing. Supply the classifier "
-            f"trained with these potentials, or leave the threshold at "
-            f"{DEFAULT_ENERGY_THRESHOLD}."
+    contact_models = models & {"str", "bi"}
+    if not contact_models:
+        raise ValueError("A custom threshold requires a structure or bimodal classifier.")
+    overrides = {"str": own_str_model, "bi": own_bi_model}
+    missing = sorted(name for name in contact_models if not overrides[name])
+    if missing:
+        raise ValueError(
+            f"The contact threshold is {threshold}. Supply a matching classifier "
+            f"for each selected contact model (missing: {', '.join(missing)}), "
+            "or restore the default threshold."
         )
 
     return threshold
@@ -554,7 +567,10 @@ def _models(block: SlurmBlock) -> typing.Set[str]:
     """
     The predictors to run, as inference.nf validates them.
     """
-    raw = str(_setting(block, "models", models_variable, "str,seq,bi"))
+    # Only an absent setting means an old flow using the default. The page
+    # stores an explicit empty string when the last predictor is unchecked.
+    raw = _setup(block).get("models", block.variables.get(models_variable.id, "str,seq,bi"))
+    raw = str(raw or "")
     models = {name.strip() for name in raw.split(",") if name.strip()}
 
     unknown = sorted(models - {"str", "seq", "bi"})
@@ -565,7 +581,7 @@ def _models(block: SlurmBlock) -> typing.Set[str]:
         )
 
     if not models:
-        raise Exception(
+        raise ValueError(
             "Select at least one model to run: str, seq, bi or a "
             "comma-separated combination of them."
         )
@@ -626,6 +642,9 @@ def _step(
         [
             f'echo ""',
             f'echo "########## [{number}/{total}] {name} ##########"',
+            # A local rerun shares its working folder with earlier attempts.
+            # Only invalidate files owned by this step, before calling it.
+            *(f"rm -f -- {shlex.quote(path)}" for path in (produces or [])),
             body,
         ]
         + guards
@@ -636,6 +655,82 @@ def _step(
     )
 
 
+def _output_folders(block: SlurmBlock, af3_dir: str) -> typing.Tuple[str, str]:
+    """Keep shell paths relative to the run and separate from user inputs."""
+    outdir = str(_setting(block, "outdir", outdir_variable, FINAL_OUTPUT_DIR))
+    results = str(_setting(block, "results_dir", results_dir_variable, "results"))
+    reserved = {
+        ASSET_DIR_NAME, UPLOAD_DIR_NAME, "tcoarse_config",
+        "pydock_output", "pydock_staging", "tmp_download",
+    }
+    for folder in (outdir, results):
+        # The command builders also use these names inside shell fragments.
+        parts = folder.split("/")
+        if parts[0] in reserved or not all(
+            re.fullmatch(r"[a-zA-Z0-9_][a-zA-Z0-9_.-]*", part) for part in parts
+        ):
+            raise ValueError(
+                f"Invalid output folder {folder!r}. Use a relative run subfolder "
+                "with letters, digits, underscores, dots or hyphens."
+            )
+        path = Path(folder)
+        if any(p.is_symlink() for p in (path, *path.parents)):
+            raise ValueError(f"Output folder {folder!r} cannot contain symbolic links.")
+        if block.remote.isLocal:
+            source = Path(af3_dir).resolve()
+            target = path.resolve()
+            if source.is_relative_to(target) or target.is_relative_to(source):
+                raise ValueError("Output folders must be separate from the AF3 input folder.")
+    if os.path.commonpath([results, outdir]) in (results, outdir):
+        raise ValueError("Deliverables and intermediates folders must not overlap.")
+    return outdir, results
+
+
+def _stage_assets(
+    block: SlurmBlock,
+    models: typing.Set[str],
+    assets: typing.Dict[str, typing.Optional[str]],
+    uploads: typing.List[str],
+    stack: ExitStack,
+) -> typing.Optional[str]:
+    """Send only selected page uploads. Typed cluster paths already live there."""
+    if block.remote.isLocal:
+        return None
+    needed = models | {"potential"} if models & {"str", "bi"} else models
+    root = Path.cwd() / ASSET_DIR_NAME
+    staging = None
+    for key, value in assets.items():
+        if not value or key not in needed:
+            continue
+        source = Path(os.path.abspath(value))
+        if not source.is_relative_to(root):
+            continue
+        directory = key == "potential"
+        if (
+            not source.resolve().is_relative_to(root)
+            or source == root
+            or not (source.is_dir() if directory else source.is_file())
+        ):
+            raise ValueError(f"Missing or invalid uploaded {key} asset: {source}")
+        if staging is None:
+            # Horus transfers folders by basename. Isolate this copy so the
+            # download cannot replace a newer upload in the flow folder.
+            folder = stack.enter_context(
+                tempfile.TemporaryDirectory(prefix="tcoarse_inputs_", dir=".")
+            )
+            staging = Path(folder).name
+            uploads.append(staging)
+        dest = Path(staging) / ("potential" if directory else f"{key}.json")
+        if directory:
+            if any(path.is_symlink() for path in source.rglob("*")):
+                raise ValueError("An uploaded potential must not contain symbolic links.")
+            shutil.copytree(source, dest)
+        else:
+            shutil.copy2(source, dest)
+        assets[key] = str(dest)
+    return staging
+
+
 def initial_tcoarse_pipeline(block: SlurmBlock):
     """
     Build the script of the whole pipeline and submit it as a single job.
@@ -644,8 +739,17 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
     # First: everything below has side effects (the pyDock config is written
     # into the run folder, then the job is submitted)
     _require_accepted_terms(block)
+    if (block.variables.get("gpus") or 0) < 0:
+        raise ValueError("The GPU count must be zero or a positive integer.")
 
+    with ExitStack() as stack:
+        _build_and_launch(block, stack)
+
+
+def _build_and_launch(block: SlurmBlock, stack: ExitStack):
     af3_dir = _af3_dir(block)
+    outdir, results_dir = _output_folders(block, af3_dir)
+    models = _models(block)
     check_pdb_collisions(block, af3_dir)
     prefix = output_prefix(block)
 
@@ -653,8 +757,6 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     # The deliverables, and the intermediates that may be thrown away (R8).
     # Both are relative to the run folder, which is what gets downloaded.
-    outdir = str(_setting(block, "outdir", outdir_variable, FINAL_OUTPUT_DIR))
-    results_dir = str(_setting(block, "results_dir", results_dir_variable, "results"))
 
     def intermediate(name: str) -> str:
         """
@@ -693,24 +795,26 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     chain_map = str(_setting(block, "chain_map", chain_map_variable, "D:E:C:A:B"))
 
-    models = _models(block)
     structural = bool({"str", "bi"} & models)
     sequential = bool({"seq", "bi"} & models)
 
-    # What this run brings of its own; anything left out falls back to the
-    # installation's configuration (R6)
-    own_str_model = _setting(block, "str_model", model_variable, None)
-    own_seq_model = _setting(block, "seq_model", seq_model_variable, None)
-    own_bi_model = _setting(block, "bi_model", bi_model_variable, None)
-    own_potential = _setting(block, "potential", potential_variable, None)
+    # Older saved setup dictionaries used "model". An explicit str_model,
+    # even when cleared, takes precedence without reopening the setup page.
+    str_key = "str_model" if "str_model" in _setup(block) else "model"
+    assets = {
+        "str": _setting(block, str_key, model_variable, None),
+        "seq": _setting(block, "seq_model", seq_model_variable, None),
+        "bi": _setting(block, "bi_model", bi_model_variable, None),
+        "potential": _setting(block, "potential", potential_variable, None),
+    }
+    assets = {k: str(v).strip() if v else None for k, v in assets.items()}
+    threshold = _checked_threshold(
+        block, assets["potential"], assets["str"], assets["bi"], models
+    )
+    staged_inputs = _stage_assets(block, models, assets, uploads, stack)
     own_embeddings = _setting(block, "embeddings_h5", embeddings_h5_variable, None)
-
     if own_embeddings:
         embeddings_h5 = str(own_embeddings)
-
-    threshold = _checked_threshold(
-        block, own_potential, own_str_model, own_bi_model
-    )
 
     steps = [
         ("Copy Models", copy_models_command(
@@ -780,7 +884,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
                 threshold,
                 cpus,
                 int(_setting(block, "io_workers", io_workers_variable, 8)),
-                str(own_potential) if own_potential else None,
+                assets["potential"],
             )),
             ("Merge Energies", merge_energies_command(
                 block, energies_csv, metadata_csv, pydock_tar, merged_csv
@@ -815,7 +919,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             block,
             merged_csv,
             str_predictions,
-            str(own_str_model or str_model(block)),
+            assets["str"] or str_model(block),
         )))
 
     if "seq" in models:
@@ -824,7 +928,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             metadata_csv,
             embeddings_h5,
             seq_predictions,
-            str(own_seq_model or seq_model(block)),
+            assets["seq"] or seq_model(block),
         )))
 
     if "bi" in models:
@@ -833,7 +937,7 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
             merged_csv,
             embeddings_h5,
             bi_predictions,
-            str(own_bi_model or bi_model(block)),
+            assets["bi"] or bi_model(block),
         )))
 
     steps.append(("Final Output", final_output_command(
@@ -877,22 +981,61 @@ def initial_tcoarse_pipeline(block: SlurmBlock):
 
     clean = bool(_setting(block, "clean_results", clean_results_variable, False))
 
+    # Copy Models and Contact Maps add to existing folders. Move previous
+    # products aside on local reruns to avoid mixing two different datasets.
+    folders = [pdb_dir, staging_dir]
+    if structural:
+        # merge_energies.py extracts the pyDock tar beside the archive.
+        folders.extend([cm_dir, os.path.splitext(pydock_tar)[0]])
+    previous = []
+    if block.remote.isLocal:
+        # Keep previous exports together, even for analyses switched off on
+        # this run. Other files in the deliverables folder are unrelated.
+        exports = [
+            os.path.join(outdir, name) for name in (
+                "tcoarse_predictions.csv", "metadata.csv", "model_quality_metrics.csv",
+                "replica_consensus_analysis.csv", "af3_similarity_analysis_seq.csv",
+                "af3_similarity_analysis_str.csv", "pydock_energies.csv",
+            )
+        ]
+        previous = [
+            'backup=""',
+            'for product in ' + shlex.join(folders + exports) + '; do',
+            '  if [ -e "$product" ] || [ -L "$product" ]; then',
+            '    if [ -z "$backup" ]; then backup=$(mktemp -d .tcoarse-previous.XXXXXXXX); fi',
+            '    mv "$product" "$backup/"',
+            '    echo "Moved earlier $product to $backup/"',
+            '  fi',
+            'done',
+        ]
+
+    # Delete only generated products. Other files in the chosen folder stay.
+    files = [
+        path for name, _ in steps if name != "Final Output"
+        for path in produced.get(name, [])
+    ]
+    cleanup = [
+        f'echo "Removing the intermediates in {results_dir}"',
+        "rm -f -- " + shlex.join(files),
+        "rm -rf " + shlex.join(folders),
+        f"rmdir {results_dir} 2>/dev/null || true",
+    ]
     command = "\n".join(
         [
             "set -e",
             f"rm -f {status_file}",
             f"mkdir -p {results_dir}",
         ]
+        + previous
         + [
             _step(number, total, name, body, status_file, produced.get(name))
             for number, (name, body) in enumerate(steps, start=1)
         ]
         + [f'echo ""', f'echo "The TCoaRse pipeline finished the {total} steps"']
         # Only once the deliverables are written, and never before
-        + ([
-            f'echo "Removing the intermediates in {results_dir}"',
-            f"rm -rf {results_dir}",
-        ] if clean else [])
+        + (cleanup if clean else [])
+        # The remote copy is temporary. Do not download the inputs again.
+        + ([f"rm -rf -- {staged_inputs}"] if staged_inputs else [])
     )
 
     block.extraData.update(
@@ -969,6 +1112,17 @@ def final_tcoarse_pipeline(block: SlurmBlock):
         show_results(block, predictions, "TCoaRse predictions")
 
 
+pipeline_gpus = PluginVariable(
+    id="gpus",
+    name="GPUs",
+    description="GPUs per job. Set 1 for CUDA embeddings on generic SLURM. "
+                "Zero leaves the request to the cluster defaults.",
+    type=VariableTypes.INTEGER,
+    defaultValue=0,
+    category="Slurm configuration",
+)
+
+
 tcoarsePipelineBlock = SlurmBlock(
     id="tcoarse_pipeline",
     name="TCoaRse",
@@ -985,7 +1139,7 @@ tcoarsePipelineBlock = SlurmBlock(
     # configured on the setup page: the variables below still exist, and
     # _setting() still reads them, so a flow that sets one by hand keeps
     # working, but they do not clutter the block in the canvas.
-    variables=BSC_JOB_VARIABLES + [setup_tcoarse_variable],
+    variables=BSC_JOB_VARIABLES + [pipeline_gpus, setup_tcoarse_variable],
     outputs=[
         predictions_output,
         final_dir_output,

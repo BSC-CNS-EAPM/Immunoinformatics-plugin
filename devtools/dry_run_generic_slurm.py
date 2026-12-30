@@ -247,9 +247,11 @@ def build_block(args, work_dir: str) -> DryRunBlock:
         "tcoarse_modules": args.modules,
     }
 
+    declared = PIPELINE.tcoarsePipelineBlock.copy()
+    declared._updateVariables(variables)
     return DryRunBlock(
         inputs={"af3_dir": af3_dir},
-        variables=variables,
+        variables=declared.variables,
         config=config,
         remote=remote,
         declared=["predictions", "final_dir"],
