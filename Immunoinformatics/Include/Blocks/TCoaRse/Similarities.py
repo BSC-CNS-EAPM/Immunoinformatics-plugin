@@ -1,25 +1,20 @@
 """
 Sequence and structure similarity of the new models against the training set.
 
-Port of the `similarities_af3` process of tcoarse_prediction.nf.
+Port of the `AF3_SIMILARITY` process of inference.nf.
 """
-
-import shlex
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
+from tcoarse_steps import similarities_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
-    af3_training_csv,
-    af3_training_pdbs,
     ensure_produced,
     finish,
     launch,
-    python_exec,
     required_input,
-    script_path,
     stage,
     variable_or,
 )
@@ -86,15 +81,13 @@ def initial_similarities(block: SlurmBlock):
     sim_seq_csv = "sim_seq.csv"
     sim_str_csv = "sim_str.csv"
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'similarities_af3.py'))}"
-        f" -pre {shlex.quote(af3_training_csv(block))}"
-        f" -post {metadata_csv}"
-        f" -pre_pdb {shlex.quote(af3_training_pdbs(block))}"
-        f" -post_pdb {pdb_dir}"
-        f" -o_seq {sim_seq_csv}"
-        f" -o_str {sim_str_csv}"
-        f" -n_jobs {int(variable_or(block, n_jobs_variable, -1))}"
+    command = similarities_command(
+        block,
+        metadata_csv,
+        pdb_dir,
+        sim_seq_csv,
+        sim_str_csv,
+        int(variable_or(block, n_jobs_variable, -1)),
     )
 
     block.extraData["sim_seq_csv"] = sim_seq_csv

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stand-in for the `DockQ` console script, for the same reason as the
+# pdb_* wrappers beside it: see the README section "The relocated env and
+# its dead console scripts".
+exec "${TCOARSE_SHIM_PYTHON:-python}" -m DockQ.DockQ "$@"

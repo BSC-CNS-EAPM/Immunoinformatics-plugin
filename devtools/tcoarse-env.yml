@@ -3,13 +3,14 @@
 # This is the environment configured as "TCoaRse python executable" (or as the
 # "Cluster conda environment") in Settings > Plugins > Immunoinformatics >
 # TCoaRse. The plugin never imports any of it: the blocks build a command line
-# and submit it, so these are the dependencies of the TCoaRse-nf scripts, not
+# and submit it, so these are the dependencies of the TCoaRse scripts, not
 # of the plugin.
 #
-# It lives here because TCoaRse-nf ships no environment file of its own, and
-# the plugin is what asks people to build the environment. It is a snapshot of
-# a working install rather than an upstream contract, so it will drift: if
-# TCoaRse-nf ever adopts an environment file, use that one and delete this.
+# It lives here because TCoaRse ships a requirements.txt but no environment
+# file, and the plugin is what asks people to build the environment. It is a
+# snapshot of a working install rather than an upstream contract, so it will
+# drift: if TCoaRse ever adopts an environment file, use that one and delete
+# this.
 #
 #     micromamba create -f devtools/tcoarse-env.yml   # or conda env create -f
 #
@@ -62,3 +63,17 @@ dependencies:
       - tcrdist3==0.3
       - torch
       - transformers==5.14.1
+
+      # pdb-tools is different: nothing imports it. pw_sim.py and
+      # process_folder.py pipe PDB files through its command-line programs
+      # (pdb_selchain, pdb_chain, pdb_reres, pdb_delhetatm) and call them by
+      # bare name, so an environment built from this file without it fails the
+      # replica consensus and the quality metrics with exit 127 -- the shell's
+      # "command not found" -- naming a program rather than a package. It was
+      # missing here for exactly that reason: a scan for imports does not find
+      # a program a script pipes into. TCoaRse's requirements.txt has it.
+      #
+      # The blocks put this bin/ on the job's PATH (tcoarse_utils.launch), so
+      # the programs resolve without the environment being activated -- but
+      # only if they are installed in the first place.
+      - pdb-tools

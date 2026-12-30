@@ -2,7 +2,7 @@
 Shared helpers for the TCoaRse blocks.
 
 The TCoaRse pipeline is a set of standalone python scripts (the same ones the
-`tcoarse_prediction.nf` Nextflow pipeline calls). Instead of vendoring their
+`inference.nf` Nextflow pipeline calls). Instead of vendoring their
 very heavy dependencies (torch, transformers, DockQ, tcrdist, anarci...) into
 the plugin, every block builds a command line and submits it as a BSC job
 through the shared launcher of slurm_utils.py (the EAPM one), so the same block
@@ -22,6 +22,7 @@ huge and it already lives on the machine that runs the jobs, so it is used as an
 absolute path there.
 """
 
+import csv
 import os
 import re
 import shlex
@@ -37,6 +38,7 @@ from Configs.tcoarseConfig import (  # type: ignore
     tcoarse_conda_env_variable,
     tcoarse_dir_variable,
     tcoarse_esmc_model_variable,
+    tcoarse_esmc_weights_variable,
     tcoarse_model_variable,
     tcoarse_modules_variable,
     tcoarse_potential_dir_variable,
@@ -165,21 +167,28 @@ def pydock_dir(block: PluginBlock) -> str:
     return _resolve(block, tcoarse_pydock_dir_variable, "pydock")
 
 
-def tcoarse_model(block: PluginBlock) -> str:
+def str_model(block: PluginBlock) -> str:
     """Path to the TCoaRse XGBoost model."""
-    return _resolve(block, tcoarse_model_variable, "pretrained_models", "tcoarse.json")
+    return _resolve(block, tcoarse_model_variable, "pretrained_models", "tcoarse_str.json")
 
 
-def bimodal_model(block: PluginBlock) -> str:
+def bi_model(block: PluginBlock) -> str:
     """Path to the bimodal model."""
     return _resolve(
-        block, tcoarse_bimodal_model_variable, "pretrained_models", "bimodal.json"
+        block, tcoarse_bimodal_model_variable, "pretrained_models", "tcoarse_bi.json"
     )
 
 
-def esmc_model(block: PluginBlock) -> str:
+def seq_model(block: PluginBlock) -> str:
     """Path to the ESMC model."""
-    return _resolve(block, tcoarse_esmc_model_variable, "pretrained_models", "esmc.json")
+    return _resolve(block, tcoarse_esmc_model_variable, "pretrained_models", "tcoarse_seq.json")
+
+
+def esmc_weights(block: PluginBlock) -> typing.Optional[str]:
+    """
+    The configured ESMC weights folder, or None to leave TCoaRse's own path.
+    """
+    return _config(block, tcoarse_esmc_weights_variable) or None
 
 
 def quality_model(block: PluginBlock) -> str:
@@ -192,13 +201,13 @@ def quality_model(block: PluginBlock) -> str:
 def potential_dir(block: PluginBlock) -> str:
     """Folder with the statistical potentials."""
     return _resolve(
-        block, tcoarse_potential_dir_variable, "pretrained_models", "potential"
+        block, tcoarse_potential_dir_variable, "pretrained_models", "potentials", "pot_7"
     )
 
 
 def af3_training_csv(block: PluginBlock) -> str:
     """Reference AF3 training set."""
-    return _resolve(block, tcoarse_af3_training_variable, "data", "af3_training.csv")
+    return _resolve(block, tcoarse_af3_training_variable, "data", "metadata_af3_training_tcrpmhc.csv")
 
 
 def af3_training_pdbs(block: PluginBlock) -> str:
@@ -207,16 +216,15 @@ def af3_training_pdbs(block: PluginBlock) -> str:
 
 
 def pydock_sif(block: PluginBlock) -> str:
-    """Path to the pyDock singularity image."""
-    sif = _config(block, tcoarse_pydock_sif_variable)
+    """
+    Path to the pyDock singularity image.
 
-    if not sif:
-        raise Exception(
-            "The pyDock Singularity image is not configured. "
-            "Set it in Settings > Plugins > Immunoinformatics > TCoaRse."
-        )
-
-    return sif
+    TCoaRse ships one at pydock/pydock.sif, so a checkout already has it and
+    the setting only exists for an installation that keeps the image elsewhere
+    -- a shared one, or a newer build. Making it mandatory was a setup step
+    that only existed to be forgotten.
+    """
+    return _resolve(block, tcoarse_pydock_sif_variable, "pydock", "pydock.sif")
 
 
 # ==========================#
@@ -322,6 +330,66 @@ def stage(path: str) -> str:
     print(f"Copied '{source}' into the run folder")
 
     return name
+
+
+def check_pdb_collisions(block: SlurmBlock, folder: str) -> None:
+    """Reject direct PDB inputs that cp_models.py would silently collapse."""
+    # Only the top level is read for PDBs. Use the job's filesystem and keep
+    # filenames intact even when they contain spaces or newlines.
+    listing = block.remote.command(
+        f"find -H {shlex.quote(folder)} -mindepth 1 -maxdepth 1 -name '*.pdb' "
+        "! -name '.*' -print0",
+        mergeStdErr=False,
+    )
+    sources = {}
+    for path in listing.split("\0"):
+        name = os.path.basename(path)
+        if not name.endswith(".pdb"):
+            continue
+        stem = name[:-4]
+        # Mirror ca6dcf4's case-sensitive special case before the generic path.
+        match = re.search(r"(tcr_\d+).*_(\d+)$", stem)
+        if match:
+            dest = f"{match[1]}_{match[2]}.pdb"
+        elif "_" in stem and stem.rsplit("_", 1)[1].isdigit():
+            dest = name
+        else:
+            continue
+        if dest in sources:
+            raise ValueError(
+                f"Both {sources[dest]!r} and {name!r} map to {dest!r}. "
+                "Rename the PDB files to give each model a unique destination "
+                "before running TCoaRse."
+            )
+        sources[dest] = name
+
+
+def check_prediction_coverage(predictions: str) -> None:
+    """Compare final IDs with the exported metadata, which survives cleanup."""
+    def ids(path: str) -> typing.Set[str]:
+        with open(path, encoding="utf-8-sig", newline="") as stream:
+            rows = csv.DictReader(stream)
+            if "tcr_id" not in (rows.fieldnames or []):
+                raise ValueError(f"No tcr_id column in {path}")
+            return {row["tcr_id"] for row in rows if row["tcr_id"]}
+
+    metadata = os.path.join(os.path.dirname(predictions), "metadata.csv")
+    try:
+        expected = ids(metadata)
+        missing = expected - ids(predictions)
+    except (OSError, ValueError, csv.Error) as error:
+        print(f"Warning: could not check prediction coverage. {error}")
+        return
+
+    if missing:
+        sample = ", ".join(sorted(missing)[:10])
+        if len(missing) > 10:
+            sample += ", …"
+        print(
+            f"Warning: predictions are missing for {len(missing)} of "
+            f"{len(expected)} metadata IDs ({sample}). Check metadata.csv "
+            "for missing TCRA, TCRB, MHC_allele or Epitope values."
+        )
 
 
 def ensure_produced(path: str, what: str) -> str:

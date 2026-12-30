@@ -14,6 +14,7 @@ a run folder on the remote, uploads the requested folders, and submits the job.
 
 import datetime
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -22,6 +23,155 @@ import typing
 from HorusAPI import PluginBlock, PluginVariable, SlurmBlock, VariableList, VariableTypes
 
 localIPs = {"cactus": "84.88.51.217", "blossom": "84.88.51.250", "bubbles": "84.88.51.219"}
+
+
+
+
+def _walltimeHoursMinutes(walltime: str):
+    """
+    HH:MM:SS as the (hours, minutes) pair bsc_calculations takes.
+
+    MareNostrum's own module clamps this to the queue's cap, so an over-long
+    value is corrected there rather than refused here.
+    """
+    parts = str(walltime).split(":")
+
+    try:
+        hours = int(parts[0])
+        minutes = int(parts[1]) if len(parts) > 1 else 0
+    except (ValueError, IndexError):
+        raise Exception(
+            f"'{walltime}' is not a walltime. Write it as HH:MM:SS, e.g. 24:00:00."
+        )
+
+    return (hours, minutes)
+
+
+# The formats `sbatch --time` takes, from its own documentation: minutes,
+# minutes:seconds, hours:minutes:seconds, days-hours, days-hours:minutes and
+# days-hours:minutes:seconds.
+_SLURM_WALLTIME = re.compile(
+    r"""^(
+        \d+                      # minutes
+      | \d+:\d{1,2}              # minutes:seconds
+      | \d+:\d{1,2}:\d{1,2}      # hours:minutes:seconds
+      | \d+-\d{1,2}              # days-hours
+      | \d+-\d{1,2}:\d{1,2}      # days-hours:minutes
+      | \d+-\d{1,2}:\d{1,2}:\d{1,2}
+    )$""",
+    re.VERBOSE,
+)
+
+
+def _checkSlurmWalltime(walltime: str) -> str:
+    """
+    Refuse a walltime SLURM would not read, while the message can still say so.
+
+    The MareNostrum path parses the value into bsc_calculations' (hours,
+    minutes) and so rejects nonsense on the spot. A generic cluster takes the
+    string as written, and a malformed one is only found by sbatch, at
+    submission, after the upload, as "Invalid time specification".
+    """
+    text = str(walltime).strip()
+
+    if text.upper() in ("UNLIMITED", "INFINITE") or _SLURM_WALLTIME.match(text):
+        return text
+
+    raise Exception(
+        f"'{walltime}' is not a walltime. Write it as HH:MM:SS, e.g. 24:00:00."
+    )
+
+
+def writeGenericSlurmScript(
+    jobs,
+    script_name,
+    job_name,
+    partition,
+    qos=None,
+    account=None,
+    ntasks=None,
+    cpus_per_task=None,
+    gpus=None,
+    time=None,
+    output=None,
+    modules=None,
+    conda_env=None,
+    exports=None,
+):
+    """
+    Write a plain SLURM job array for a cluster this plugin knows nothing about.
+
+    Every branch of setup_bsc_calculations_based_on_horus_remote names a BSC
+    machine and goes through bsc_calculations, whose modules carry each
+    machine's conventions -- MareNostrum's queue-dependent walltime caps, its
+    bsc72 account default, and its habit of passing the partition as --qos.
+    Anything else was refused outright, which is what kept this plugin from
+    being installed on another cluster.
+
+    This writes the directives SLURM itself defines and nothing more, leaving
+    out whatever was not asked for: a directive with an empty value is a job
+    that will not queue. The body dispatches on SLURM_ARRAY_TASK_ID, numbered
+    from 1, which is the layout the rest of this module and Horus's submitJob
+    already expect.
+    """
+    if isinstance(jobs, str):
+        jobs = [jobs]
+
+    if not jobs:
+        raise Exception("No jobs to submit")
+
+    output = output or job_name
+
+    directives = [f"#SBATCH --job-name={job_name}"]
+
+    if partition:
+        directives.append(f"#SBATCH --partition={partition}")
+    if qos:
+        directives.append(f"#SBATCH --qos={qos}")
+    if account:
+        directives.append(f"#SBATCH --account={account}")
+    if time:
+        directives.append(f"#SBATCH --time={_checkSlurmWalltime(time)}")
+    if ntasks:
+        directives.append(f"#SBATCH --ntasks={ntasks}")
+    if cpus_per_task:
+        directives.append(f"#SBATCH --cpus-per-task={cpus_per_task}")
+    if gpus:
+        directives.append(f"#SBATCH --gres=gpu:{gpus}")
+
+    directives.append(f"#SBATCH --array=1-{len(jobs)}")
+    directives.append(f"#SBATCH --output={output}_%a_%A.out")
+    directives.append(f"#SBATCH --error={output}_%a_%A.err")
+
+    lines = ["#!/bin/bash", *directives, ""]
+
+    for module in modules or []:
+        lines.append(f"module load {module}")
+
+    if conda_env:
+        # `conda activate` needs the shell hooked up, which a batch job's
+        # non-interactive shell has not done; sourcing the env's own activate
+        # script works whether it came from conda, mamba or a plain venv.
+        lines.append(f'if [ -f "{conda_env}/bin/activate" ]; then')
+        lines.append(f'    . "{conda_env}/bin/activate"')
+        lines.append("else")
+        lines.append(f'    conda activate "{conda_env}"')
+        lines.append("fi")
+
+    for export in exports or []:
+        lines.append(f"export {export}")
+
+    lines.append("")
+
+    for index, job in enumerate(jobs, start=1):
+        lines.append(f'if [ "$SLURM_ARRAY_TASK_ID" = "{index}" ]; then')
+        lines.append(f"    {job}")
+        lines.append("fi")
+
+    with open(script_name, "w", encoding="utf-8") as handle:
+        handle.write("\n".join(lines) + "\n")
+
+    return script_name
 
 
 def setup_bsc_calculations_based_on_horus_remote(
@@ -39,6 +189,9 @@ def setup_bsc_calculations_based_on_horus_remote(
     conda_env=None,
     modules=None,
     exports=None,
+    qos=None,
+    account=None,
+    walltime=None,
 ):
     import bsc_calculations
 
@@ -106,6 +259,12 @@ def setup_bsc_calculations_based_on_horus_remote(
             mn5_arguments["modules"] = modules
         if exports:
             mn5_arguments["exports"] = exports
+        # bsc_calculations defaults the account to bsc72; only override it when
+        # the block was given one, so a bsc72 user sees no change.
+        if account:
+            mn5_arguments["account"] = account
+        if walltime:
+            mn5_arguments["time"] = _walltimeHoursMinutes(walltime)
         bsc_calculations.mn5.jobArrays(
             jobs,
             job_name=job_name,
@@ -169,8 +328,26 @@ def setup_bsc_calculations_based_on_horus_remote(
             cpus=min(cpus or 40, len(jobs)),
             script_name=scriptName,
         )
+    # Any other SLURM cluster. bsc_calculations has a module per BSC machine
+    # and nothing generic, so the script is written here.
     else:
-        raise Exception("Cluster not supported.")
+        print(f"Generating generic SLURM jobs for {cluster}...")
+        writeGenericSlurmScript(
+            jobs,
+            script_name=scriptName,
+            job_name=job_name,
+            partition=partition,
+            qos=qos,
+            account=account,
+            ntasks=cpus,
+            cpus_per_task=cpus_per_task,
+            gpus=gpus,
+            time=walltime,
+            modules=modules,
+            conda_env=conda_env,
+            exports=exports,
+        )
+        cluster = "slurm"
 
     return cluster
 
@@ -273,11 +450,14 @@ def launchCalculationAction(
         raise Exception("No jobs selected")
 
     partition = block.variables.get("partition")
+    qos = block.variables.get("qos") or None
+    account = block.variables.get("account") or None
+    walltime = block.variables.get("walltime") or None
     cpus = block.variables.get("cpus")
     cpus_per_task = block.variables.get("cpus_per_task")
     # Only the blocks that expose the GPUs variable request them; the rest keep
     # the cluster defaults.
-    gpus = block.variables.get("gpus")
+    gpus = block.variables.get("gpus") or None
     simulationName = block.variables.get("folder_name")
     scriptName = block.variables.get("script_name", "calculation_script.sh")
 
@@ -320,6 +500,9 @@ def launchCalculationAction(
         condaEnv,
         modules,
         jobExports,
+        qos,
+        account,
+        walltime,
     )
 
     # Rewrite the main script to add the environment variables
@@ -568,10 +751,55 @@ scriptNameVariable = PluginVariable(
 partitionVariable = PluginVariable(
     name="Partition",
     id="partition",
-    description="Partition where to lunch.",
-    type=VariableTypes.STRING_LIST,
+    # Free text, not a list: the queue names are different on every cluster,
+    # and a closed list of MareNostrum's is what stopped this plugin being
+    # installed anywhere else. The MareNostrum queues stay as the placeholder.
+    description=(
+        "Queue to submit to. On MareNostrum this is the QoS: gp_bscls, "
+        "gp_debug, acc_bscls, acc_debug. Elsewhere it is the SLURM partition."
+    ),
+    type=VariableTypes.STRING,
     defaultValue="gp_bscls",
-    allowedValues=["gp_bscls", "gp_debug", "acc_bscls", "acc_debug", "debug", "bsc_ls"],
+    placeholder="gp_bscls",
+    category="Slurm configuration",
+)
+
+qosVariable = PluginVariable(
+    name="QoS",
+    id="qos",
+    description=(
+        "Quality of service, when the cluster wants it separately from the "
+        "partition. Left empty on MareNostrum, where the partition is the QoS."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="",
+    placeholder="Optional",
+    category="Slurm configuration",
+)
+
+accountVariable = PluginVariable(
+    name="Account",
+    id="account",
+    description=(
+        "Account to charge the job to (--account). Empty uses the cluster's "
+        "default for your user."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="",
+    placeholder="Optional",
+    category="Slurm configuration",
+)
+
+walltimeVariable = PluginVariable(
+    name="Walltime",
+    id="walltime",
+    description=(
+        "Job time limit as HH:MM:SS. Empty lets the cluster apply its default, "
+        "which on MareNostrum is the cap of the queue."
+    ),
+    type=VariableTypes.STRING,
+    defaultValue="",
+    placeholder="24:00:00",
     category="Slurm configuration",
 )
 
@@ -644,6 +872,9 @@ BSC_JOB_VARIABLES = [
     # simulationNameVariable,
     scriptNameVariable,
     partitionVariable,
+    qosVariable,
+    accountVariable,
+    walltimeVariable,
     cpusVariable,
     environmentList,
     removeFolderOnFinishVariable,

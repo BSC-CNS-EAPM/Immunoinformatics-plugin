@@ -1,0 +1,7 @@
+#!/bin/sh
+# Stand-in for the `pdb_chain` console script of pdb_tools, which the shared
+# env /gpfs/projects/bsc72/aascunce/f_conda_envs/esmc cannot run: see the
+# README section "The relocated env and its dead console scripts".
+#
+# Same module, same arguments, reached by -m instead of by a shebang.
+exec "${TCOARSE_SHIM_PYTHON:-python}" -m pdbtools.pdb_chain "$@"

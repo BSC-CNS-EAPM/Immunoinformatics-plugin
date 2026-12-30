@@ -9,6 +9,7 @@ cheaper and the form offers that too.
 """
 
 import os
+import re
 import typing
 
 from HorusAPI import PluginEndpoint, PluginPage
@@ -118,6 +119,41 @@ def _safe_extract_tar(archive, destination: str) -> None:
         tar_file.extractall(destination)
 
 
+def _replace_with_extracted(archive, suffix: str, destination: str) -> None:
+    """
+    Extract `archive` and put it in place of whatever `destination` holds.
+
+    A second upload replaces the first, so a corrected archive does not get
+    merged into what the previous one left behind. It is extracted beside the
+    destination first and only swapped in once it is whole: a refused archive
+    -- one with an unsafe path, or one that unpacks to more than the limit --
+    then leaves the predictions already uploaded exactly where they were,
+    instead of deleting them and leaving the block pointing at nothing.
+    """
+    import shutil
+
+    staging = destination + ".incoming"
+
+    if os.path.exists(staging):
+        shutil.rmtree(staging)
+
+    os.makedirs(staging)
+
+    try:
+        if suffix == ".zip":
+            _safe_extract_zip(archive, staging)
+        else:
+            _safe_extract_tar(archive, staging)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+    if os.path.exists(destination):
+        shutil.rmtree(destination)
+
+    os.rename(staging, destination)
+
+
 def _af3_root(extracted: str) -> str:
     """
     The folder the pipeline should run on, inside what was extracted.
@@ -140,8 +176,6 @@ def upload_af3():
     """
     Take an archive of the AF3 predictions and extract it into the flow folder.
     """
-    import shutil
-
     from flask import jsonify, request
     from werkzeug.exceptions import RequestEntityTooLarge
 
@@ -210,17 +244,7 @@ def upload_af3():
 
         destination = os.path.join(work_dir, UPLOAD_DIR_NAME)
 
-        # A second upload replaces the first, so a corrected archive does not
-        # get merged into whatever the previous one left behind
-        if os.path.exists(destination):
-            shutil.rmtree(destination)
-
-        os.makedirs(destination, exist_ok=True)
-
-        if suffix == ".zip":
-            _safe_extract_zip(archive.stream, destination)
-        else:
-            _safe_extract_tar(archive.stream, destination)
+        _replace_with_extracted(archive.stream, suffix, destination)
 
         af3_dir = _af3_root(destination)
 
@@ -253,22 +277,72 @@ setup_tcoarse_page.addEndpoint(upload_af3_endpoint)
 # ==========================#
 # Example set
 # ==========================#
-EXAMPLE_SET_DIR_NAME = "examples"
+# ae599e4 groups the examples by input format under examples/inference. The
+# local AlphaFold3 one is offered here; the other two, test_af3_server and
+# test_pdbs, are the same models in the other two layouts.
+EXAMPLE_SET_DIR_NAME = os.path.join("examples", "inference", "test_af3")
 
 
-def _af3_model_folders(af3_dir: str) -> typing.List[str]:
+def _af3_models(af3_dir: str) -> typing.List[str]:
     """
-    The subfolders of `af3_dir` holding AlphaFold3 models, in the layout the
-    Copy Models step reads: <tcr>/seed-*/*_model.cif.
+    The entries of `af3_dir` that cp_models.py would read, whichever of the
+    three layouts it holds: a local AlphaFold3 run (model.cif or *_model.cif),
+    an AlphaFold Server download (<job>/*_model_N.cif, or those files directly
+    in the folder) or plain PDB files named <tcr_id>_<model_number>.pdb.
     """
     import glob
 
-    return [
-        name
-        for name in sorted(os.listdir(af3_dir))
-        if os.path.isdir(os.path.join(af3_dir, name))
-        and glob.glob(os.path.join(af3_dir, name, "seed-*", "*_model.cif"))
-    ]
+    entries = sorted(os.listdir(af3_dir))
+
+    def has_local_models(folder: str) -> bool:
+        # Match cp_models.iter_seeded_models in ca6dcf4. Count each job once,
+        # even if a seed has both the short and sample-specific filename.
+        for seed in glob.iglob(os.path.join(glob.escape(folder), "seed-*")):
+            match = re.fullmatch(r"seed-\d+_sample-(\d+)", os.path.basename(seed))
+            if not match:
+                continue
+            suffix = f"*sample-{int(match[1])}_model.cif"
+            if os.path.isfile(os.path.join(seed, "model.cif")) or glob.glob(
+                os.path.join(glob.escape(seed), suffix)
+            ):
+                return True
+        return False
+
+    jobs = []
+    if has_local_models(af3_dir):
+        jobs.append(os.path.basename(os.path.abspath(af3_dir)))
+    for name in entries:
+        folder = os.path.join(af3_dir, name)
+        if os.path.isdir(folder) and (
+            has_local_models(folder)
+            or glob.glob(os.path.join(glob.escape(folder), "*_model_*.cif"))
+        ):
+            jobs.append(name)
+
+    if jobs:
+        return jobs
+
+    # An AlphaFold Server download, unpacked straight into the folder
+    server = sorted(
+        {
+            os.path.basename(cif).split("_model_")[0]
+            for cif in glob.glob(os.path.join(af3_dir, "*_model_*.cif"))
+        }
+    )
+
+    if server:
+        return server
+
+    # A plain PDB folder: one entry per TCR, not per model
+    return sorted(
+        {
+            name.rsplit("_", 1)[0]
+            for name in entries
+            if name.endswith(".pdb")
+            and "_" in name[:-4]
+            and name[:-4].rsplit("_", 1)[1].isdigit()
+        }
+    )
 
 
 def _describe_example_set(tcoarse_dir: typing.Optional[str]) -> dict:
@@ -289,13 +363,13 @@ def _describe_example_set(tcoarse_dir: typing.Optional[str]) -> dict:
     if not os.path.isdir(af3_dir):
         return {"ok": True, "available": False, "msg": f"'{af3_dir}' does not exist"}
 
-    folders = _af3_model_folders(af3_dir)
+    folders = _af3_models(af3_dir)
 
     if not folders:
         return {
             "ok": True,
             "available": False,
-            "msg": f"'{af3_dir}' holds no AlphaFold3 models",
+            "msg": f"'{af3_dir}' holds no predicted structures",
         }
 
     return {
@@ -311,7 +385,7 @@ def example_set():
     """
     Where the TCoaRse example set is on the machine running Horus, if it is there.
 
-    The examples ship with the TCoaRse-nf checkout, so the folder is resolved
+    The examples ship with the TCoaRse checkout, so the folder is resolved
     from the configured TCoaRse installation instead of being hardcoded. That
     finds it on whichever machine the plugin is set up on -- perry, for the
     shared Horus server -- and reports it as unavailable anywhere else, so the
@@ -340,3 +414,139 @@ example_set_endpoint = PluginEndpoint(
 )
 
 setup_tcoarse_page.addEndpoint(example_set_endpoint)
+
+# ==========================#
+# Bringing your own models
+# ==========================#
+ASSET_DIR_NAME = "tcoarse_assets"
+
+# A classifier is tens of kilobytes and a potentials folder tens of megabytes,
+# so this is generous rather than tight. The AF3 archive limit does not apply:
+# that one is sized for a whole prediction set.
+MAX_ASSET_BYTES = 512 * 1024**2
+
+MAX_ASSET_MSG = (
+    f"The file is larger than {MAX_ASSET_BYTES // 1024**2} MB. Classifiers and "
+    f"potentials are far smaller than that; check you picked the right file."
+)
+
+
+def _asset_kind(filename: str) -> str:
+    """
+    What an uploaded asset is, from its name: "classifier" or "archive".
+
+    Raises when it is neither, so the caller answers with the reason instead of
+    writing a file nothing will read.
+    """
+    name = os.path.basename(filename).lower()
+
+    if name.endswith(".json"):
+        return "classifier"
+
+    if any(name.endswith(suffix) for suffix in ARCHIVE_SUFFIXES):
+        return "archive"
+
+    raise Exception(
+        f"'{os.path.basename(filename)}' is neither a classifier (.json) nor "
+        f"an archive of a potentials folder ({', '.join(ARCHIVE_SUFFIXES)})."
+    )
+
+
+def store_asset():
+    """
+    Store a classifier or a potentials folder next to the flow.
+
+    The setup page cannot reach the machine that runs the jobs, so a user with
+    a model of their own has nowhere to put it without a shell. This writes it
+    into the flow folder, which is what the run uploads anyway, and answers
+    with the path to put in the setting.
+    """
+    import shutil
+
+    from flask import jsonify, request
+    from werkzeug.exceptions import RequestEntityTooLarge
+
+    request.max_content_length = MAX_ASSET_BYTES + REQUEST_OVERHEAD_BYTES
+
+    try:
+        asset = request.files.get("asset")
+        flow_path = request.form.get("flow_path")
+    except RequestEntityTooLarge:
+        return jsonify({"ok": False, "msg": MAX_ASSET_MSG}), 413
+
+    if asset is None or not asset.filename:
+        return jsonify({"ok": False, "msg": "No file was uploaded"}), 400
+
+    asset.stream.seek(0, os.SEEK_END)
+    size = asset.stream.tell()
+    asset.stream.seek(0)
+
+    if size > MAX_ASSET_BYTES:
+        return jsonify({"ok": False, "msg": MAX_ASSET_MSG}), 413
+
+    try:
+        kind = _asset_kind(asset.filename)
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return jsonify({"ok": False, "msg": str(error)}), 400
+
+    if not flow_path:
+        return (
+            jsonify(
+                {
+                    "ok": False,
+                    "msg": (
+                        "Save the flow before uploading, so the file has "
+                        "somewhere to go"
+                    ),
+                }
+            ),
+            400,
+        )
+
+    try:
+        from Server.FlowManager import Flow  # type: ignore
+
+        work_dir = Flow.flowWorkDir(flow_path)
+        destination = os.path.join(work_dir, ASSET_DIR_NAME)
+        os.makedirs(destination, exist_ok=True)
+
+        name = os.path.basename(asset.filename)
+
+        if kind == "classifier":
+            path = os.path.join(destination, name)
+            asset.save(path)
+
+            return jsonify({"ok": True, "kind": kind, "path": path})
+
+        # A potentials folder arrives as an archive
+        folder = os.path.join(
+            destination, re.sub(r"\.(tar\.[a-z]+|tgz|tar|zip)$", "", name, flags=re.I)
+        )
+
+        if os.path.exists(folder):
+            shutil.rmtree(folder)
+
+        os.makedirs(folder, exist_ok=True)
+
+        if name.lower().endswith(".zip"):
+            _safe_extract_zip(asset.stream, folder)
+        else:
+            _safe_extract_tar(asset.stream, folder)
+
+        # An archive of a folder usually holds exactly that folder
+        entries = os.listdir(folder)
+        if len(entries) == 1 and os.path.isdir(os.path.join(folder, entries[0])):
+            folder = os.path.join(folder, entries[0])
+
+        return jsonify({"ok": True, "kind": kind, "path": folder})
+
+    except Exception as error:  # pylint: disable=broad-exception-caught
+        return jsonify({"ok": False, "msg": str(error)}), 400
+
+
+store_asset_endpoint = PluginEndpoint(
+    url="/tcoarse_api/store_asset/", methods=["POST"], function=store_asset
+)
+
+setup_tcoarse_page.addEndpoint(store_asset_endpoint)
+

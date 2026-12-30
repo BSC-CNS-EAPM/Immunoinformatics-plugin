@@ -12,3 +12,7 @@ dependencies = [
     "pip>=26.2",
     "pydantic>=2.0",
 ]
+
+[tool.pytest.ini_options]
+# Avoid collecting tests shipped in the local Horus plugin dependency tree.
+testpaths = ["Tests"]

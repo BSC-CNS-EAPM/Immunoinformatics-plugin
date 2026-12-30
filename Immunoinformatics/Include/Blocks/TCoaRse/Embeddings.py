@@ -1,26 +1,25 @@
 """
 ESMC embeddings of the TCR-pMHC sequences.
 
-Port of the `generate_embeddings` process of tcoarse_prediction.nf. This is the
+Port of the `EMBEDDINGS` process of inference.nf. This is the
 only GPU step of the pipeline: request the GPUs with the shared "GPUs" Slurm
 variable and an 'acc_*' partition.
 """
 
-import shlex
-
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES, gpusVariable  # type: ignore
+from tcoarse_steps import embeddings_command, write_esmc_config  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
     output_prefix,
     ensure_produced,
+    esmc_weights,
     finish,
     launch,
-    python_exec,
     required_input,
-    script_path,
+    tcoarse_root,
     stage,
     variable_or,
 )
@@ -63,9 +62,13 @@ device_variable = PluginVariable(
 normalized_variable = PluginVariable(
     id="normalized",
     name="Normalize",
-    description="Normalize the embeddings.",
+    description=(
+        "Normalize the embeddings. Off by default, as in inference.nf: the "
+        "shipped classifiers are run on embeddings that are not normalized, "
+        "and normalizing them changes the features they are scored from."
+    ),
     type=VariableTypes.BOOLEAN,
-    defaultValue=True,
+    defaultValue=False,
 )
 
 no_compile_variable = PluginVariable(
@@ -96,22 +99,22 @@ def initial_embeddings(block: SlurmBlock):
     device = str(variable_or(block, device_variable, "cuda"))
     embeddings = f"{prefix}_embeddings.h5"
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'emb_generator.py'))}"
-        f" -i {metadata_csv}"
-        f" -o {embeddings}"
-        f" -d {shlex.quote(device)}"
+    # TCoaRse hardcodes the ESMC weights; override them when configured
+    weights = esmc_weights(block)
+    config_dir = (
+        write_esmc_config(tcoarse_root(block), weights) if weights else None
     )
 
-    if variable_or(block, normalized_variable, True):
-        command += " -norm"
-
-    if variable_or(block, no_compile_variable, True):
-        command += " --no-compile"
-
-    batch_size = variable_or(block, batch_size_variable, None)
-    if batch_size:
-        command += f" -b {int(batch_size)}"
+    command = embeddings_command(
+        block,
+        metadata_csv,
+        embeddings,
+        device,
+        bool(variable_or(block, normalized_variable, False)),
+        bool(variable_or(block, no_compile_variable, True)),
+        variable_or(block, batch_size_variable, None),
+        config_dir,
+    )
 
     block.extraData["embeddings_h5"] = embeddings
 
@@ -123,7 +126,9 @@ def initial_embeddings(block: SlurmBlock):
             "Set the 'GPUs' variable and an 'acc_*' partition."
         )
 
-    launch(block, command, upload=[metadata_csv])
+    uploads = [metadata_csv] + ([config_dir] if config_dir else [])
+
+    launch(block, command, upload=uploads)
 
 
 def final_embeddings(block: SlurmBlock):

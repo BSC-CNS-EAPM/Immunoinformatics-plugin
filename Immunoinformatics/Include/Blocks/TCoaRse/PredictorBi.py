@@ -1,25 +1,22 @@
 """
 Bimodal predictor: energies + ESMC embeddings.
 
-Port of the `predictor_bimodal` process of tcoarse_prediction.nf.
+Port of the `PREDICT_BI` process of inference.nf.
 """
-
-import shlex
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
+from tcoarse_steps import predictor_bi_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
     output_prefix,
-    bimodal_model,
+    bi_model,
     ensure_produced,
     finish,
     launch,
-    python_exec,
     required_input,
-    script_path,
     show_results,
     stage,
     variable_or,
@@ -78,7 +75,7 @@ open_results_variable = PluginVariable(
 )
 
 
-def initial_predictor_bimodal(block: SlurmBlock):
+def initial_predictor_bi(block: SlurmBlock):
     """
     Score the models with the bimodal model.
     """
@@ -88,14 +85,10 @@ def initial_predictor_bimodal(block: SlurmBlock):
     prefix = output_prefix(block)
 
     predictions = f"{prefix}_bimodal_predictions.csv"
-    model = variable_or(block, model_variable, None) or bimodal_model(block)
+    model = variable_or(block, model_variable, None) or bi_model(block)
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_bimodal.py'))}"
-        f" -df {merged_csv}"
-        f" -emb {embeddings}"
-        f" -m {shlex.quote(str(model))}"
-        f" -out {predictions}"
+    command = predictor_bi_command(
+        block, merged_csv, embeddings, predictions, str(model)
     )
 
     block.extraData["bimodal_predictions_csv"] = predictions
@@ -105,7 +98,7 @@ def initial_predictor_bimodal(block: SlurmBlock):
     launch(block, command, upload=[merged_csv, embeddings])
 
 
-def final_predictor_bimodal(block: SlurmBlock):
+def final_predictor_bi(block: SlurmBlock):
     """
     Publish the predictions.
     """
@@ -122,15 +115,15 @@ def final_predictor_bimodal(block: SlurmBlock):
     block.setOutput(predictions_output.id, predictions)
 
 
-predictorBimodalBlock = SlurmBlock(
+predictorBiBlock = SlurmBlock(
     id="tcoarse_predictor_bimodal",
     name="Bimodal Predictor",
     description=(
         "Predict TCR-pMHC binding combining the energetic features with the "
         "ESMC sequence embeddings."
     ),
-    initialAction=initial_predictor_bimodal,
-    finalAction=final_predictor_bimodal,
+    initialAction=initial_predictor_bi,
+    finalAction=final_predictor_bi,
     inputs=[merged_csv_variable, embeddings_variable],
     variables=BSC_JOB_VARIABLES + [model_variable, open_results_variable],
     outputs=[predictions_output],

@@ -1,7 +1,7 @@
 """
 Pairwise DockQ between the models of the same complex.
 
-Port of the `pairwise_dockq` process of tcoarse_prediction.nf.
+Port of the `REPLICA_CONSENSUS` process of inference.nf.
 """
 
 
@@ -38,7 +38,7 @@ pdb_dir_variable = PluginVariable(
 # ==========================#
 dockq_csv_output = PluginVariable(
     id="pairwise_dockq_csv",
-    name="Pairwise DockQ",
+    name="Replica consensus",
     description="DockQ between every pair of models of the same complex.",
     type=VariableTypes.FILE,
     allowedValues=["csv"],
@@ -80,7 +80,7 @@ def final_pairwise_dockq(block: SlurmBlock):
 
 pairwiseDockQBlock = SlurmBlock(
     id="tcoarse_pairwise_dockq",
-    name="Pairwise DockQ",
+    name="Replica Consensus",
     description=(
         "Compute the DockQ between the different models of the same complex, "
         "as a measure of the convergence of the prediction."

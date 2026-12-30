@@ -1,25 +1,22 @@
 """
 Sequence-only (ESMC) predictor of TCR-pMHC binding.
 
-Port of the `predictor_esmc` process of tcoarse_prediction.nf.
+Port of the `PREDICT_SEQ` process of inference.nf.
 """
-
-import shlex
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
+from tcoarse_steps import predictor_seq_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
     output_prefix,
     ensure_produced,
-    esmc_model,
+    seq_model,
     finish,
     launch,
-    python_exec,
     required_input,
-    script_path,
     show_results,
     stage,
     variable_or,
@@ -78,7 +75,7 @@ open_results_variable = PluginVariable(
 )
 
 
-def initial_predictor_esmc(block: SlurmBlock):
+def initial_predictor_seq(block: SlurmBlock):
     """
     Score the models with the sequence-only model.
     """
@@ -88,14 +85,10 @@ def initial_predictor_esmc(block: SlurmBlock):
     prefix = output_prefix(block)
 
     predictions = f"{prefix}_esmc_predictions.csv"
-    model = variable_or(block, model_variable, None) or esmc_model(block)
+    model = variable_or(block, model_variable, None) or seq_model(block)
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'predictor_esmc.py'))}"
-        f" -df {metadata_csv}"
-        f" -emb {embeddings}"
-        f" -m {shlex.quote(str(model))}"
-        f" -out {predictions}"
+    command = predictor_seq_command(
+        block, metadata_csv, embeddings, predictions, str(model)
     )
 
     block.extraData["esmc_predictions_csv"] = predictions
@@ -105,7 +98,7 @@ def initial_predictor_esmc(block: SlurmBlock):
     launch(block, command, upload=[metadata_csv, embeddings])
 
 
-def final_predictor_esmc(block: SlurmBlock):
+def final_predictor_seq(block: SlurmBlock):
     """
     Publish the predictions.
     """
@@ -122,15 +115,15 @@ def final_predictor_esmc(block: SlurmBlock):
     block.setOutput(predictions_output.id, predictions)
 
 
-predictorESMCBlock = SlurmBlock(
+predictorSeqBlock = SlurmBlock(
     id="tcoarse_predictor_esmc",
-    name="ESMC Predictor",
+    name="Sequence Predictor",
     description=(
         "Predict TCR-pMHC binding from the ESMC embeddings alone (no "
         "structural or energetic features)."
     ),
-    initialAction=initial_predictor_esmc,
-    finalAction=final_predictor_esmc,
+    initialAction=initial_predictor_seq,
+    finalAction=final_predictor_seq,
     inputs=[metadata_csv_variable, embeddings_variable],
     variables=BSC_JOB_VARIABLES + [model_variable, open_results_variable],
     outputs=[predictions_output],

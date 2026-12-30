@@ -1,14 +1,13 @@
 """
 Assign a quality tier to every model with the pretrained random forest.
 
-Port of the `quality_tier` process of tcoarse_prediction.nf.
+Port of the `QUALITY_TIERS` process of inference.nf.
 """
-
-import shlex
 
 from HorusAPI import PluginVariable, SlurmBlock, VariableTypes
 
 from slurm_utils import BSC_JOB_VARIABLES  # type: ignore
+from tcoarse_steps import quality_tier_command  # type: ignore
 from tcoarse_utils import (  # type: ignore
     TCOARSE_CATEGORY,
     TCOARSE_COLOR,
@@ -16,10 +15,8 @@ from tcoarse_utils import (  # type: ignore
     ensure_produced,
     finish,
     launch,
-    python_exec,
     quality_model,
     required_input,
-    script_path,
     show_results,
     stage,
     variable_or,
@@ -83,16 +80,13 @@ def initial_quality_tier(block: SlurmBlock):
     # CSV, which overwrote it in the results folder. Use a dedicated name.
     quality_csv = f"{prefix}_quality.csv"
 
-    command = (
-        f"{python_exec(block)} {shlex.quote(script_path(block, 'quality_tier.py'))}"
-        f" --test {metrics_csv}"
-        f" --model {shlex.quote(quality_model(block))}"
-        f" --output {quality_csv}"
+    command = quality_tier_command(
+        block,
+        metrics_csv,
+        quality_csv,
+        quality_model(block),
+        variable_or(block, thresholds_variable, None),
     )
-
-    thresholds = variable_or(block, thresholds_variable, None)
-    if thresholds:
-        command += f" --thresholds {shlex.quote(str(thresholds))}"
 
     block.extraData["quality_csv"] = quality_csv
 
