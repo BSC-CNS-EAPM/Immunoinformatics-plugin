@@ -314,6 +314,80 @@ def test_quality_metrics_command():
     assert block.outputs["metrics_csv"].endswith(f"{BASENAME}_metrics.csv")
 
 
+def _run_metrics_step(payload, *, combined=False, exit_code=0):
+    """Run the actual generated shell with a stand-in for the parallel writer."""
+    scripts = Path("scripts")
+    scripts.mkdir(exist_ok=True)
+    (scripts / "process_folder.py").write_text(
+        "from pathlib import Path\n"
+        "import sys\n"
+        "output = Path(sys.argv[sys.argv.index('--output') + 1])\n"
+        "output.parent.mkdir(parents=True, exist_ok=True)\n"
+        f"output.write_bytes({payload!r})\n"
+        f"sys.exit({exit_code})\n"
+    )
+    config = dict(base_config(), tcoarse_dir=os.getcwd(), tcoarse_python=sys.executable)
+    if combined:
+        block = _pipeline_block(setup={"quality": True}, responses={"confidences": CONFIDENCE_HIT})
+        block.config = config
+        block_module("TCoaRsePipeline").initial_tcoarse_pipeline(block)
+        start = block.command.index('echo "########## [3/')
+        end = block.command.index('echo "########## [4/')
+        command = "set -e\n" + block.command[start:end]
+    else:
+        block = FakeBlock(inputs={"af3_dir": "/data/examples"}, config=config)
+        block_module("QualityMetrics").initial_quality_metrics(block)
+        command = block.command
+    result = subprocess.run(["sh", "-c", command], capture_output=True, text=True)
+    folder = Path("results") if combined else Path(".")
+    return result, folder / f"{BASENAME}_metrics.csv"
+
+
+def test_metrics_remove_only_repeated_headers():
+    header = b"tcr_id,model_number,seed,avgipde_a,avgipde_b\n"
+    row = b'"tcr,17",0,101,0.12,0.23\n'
+    another = b"tcr_id,1,102,0.56,0.78\n"
+    done, path = _run_metrics_step(header + row + header + row + another + header)
+    assert done.returncode == 0, done.stderr
+    assert path.read_bytes() == header + row + row + another
+    assert "2 duplicate" in done.stdout
+
+
+def test_metrics_keep_clean_csv_byte_for_byte():
+    clean = b'tcr_id,model_number,seed,score\r\n"tcr_1",0,001,0.5000\r\n'
+    done, path = _run_metrics_step(clean)
+    assert done.returncode == 0, done.stderr
+    assert path.read_bytes() == clean
+
+
+def test_combined_metrics_correct_header_before_marking_step_ok():
+    header = b"tcr_id,model_number,seed,score\n"
+    rows = [f"tcr_1,{i},100,0.5\n".encode() for i in range(5)]
+    # Job 50841865 had a second header on line 7 after the first five models.
+    first = header + b"".join(rows)
+    last = b"tcr_2,0,200,0.25\n"
+    done, path = _run_metrics_step(first + header + last, combined=True)
+    assert done.returncode == 0, done.stderr
+    assert path.read_bytes() == first + last
+    assert done.stdout.index("1 duplicate") < done.stdout.index("Quality Metrics: done")
+    assert "Quality Metrics\tOK" in Path(f"{BASENAME}_pipeline_status.tsv").read_text()
+
+
+def test_metrics_reject_missing_data_or_damaged_records_before_success():
+    header = b"tcr_id,model_number,seed,score\n"
+    for payload in (b"", header, header * 2, header + header + b"tcr_1,0,100\n"):
+        done, path = _run_metrics_step(payload, combined=True)
+        assert done.returncode != 0, payload
+        assert path.read_bytes() == payload
+        assert not Path(f"{BASENAME}_pipeline_status.tsv").exists()
+
+
+def test_metrics_do_not_mask_failed_writer():
+    partial = b"tcr_id,model_number,seed,score\ntcr_1,0,100,0.25\n"
+    done, _ = _run_metrics_step(partial, exit_code=17)
+    assert done.returncode == 17
+
+
 def test_environment_is_passed_to_the_launcher():
     module = block_module("QualityMetrics")
     block = FakeBlock(inputs={"af3_dir": "/data/examples"}, config=base_config())

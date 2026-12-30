@@ -138,6 +138,44 @@ def parse_pydock_modules(raw: typing.Any) -> typing.List[str]:
     ]
 
 
+# In ca6dcf4, parallel process_folder.py workers can both decide to append
+# the header. Check after all workers exit, on the host that owns the CSV.
+# Embed the check so remote jobs need only the configured Python interpreter.
+_CHECK_QUALITY_METRICS = r"""
+import csv
+from pathlib import Path
+import sys
+import tempfile
+
+path = Path(sys.argv[1])
+with tempfile.TemporaryDirectory(dir=path.parent) as temp:
+    cleaned = Path(temp) / "metrics.csv"
+    with path.open(encoding="utf-8", newline="") as src, cleaned.open(
+        "w", encoding="utf-8", newline=""
+    ) as dst:
+        rows = csv.reader(src, strict=True)
+        header = next(rows, None)
+        if not header or header[:2] != ["tcr_id", "model_number"]:
+            raise SystemExit(f"Quality Metrics: missing or invalid header in {path}")
+        writer = csv.writer(dst, lineterminator="\n")
+        writer.writerow(header)
+        kept = duplicates = 0
+        for row in rows:
+            if row == header:
+                duplicates += 1
+                continue
+            if len(row) != len(header) or row[:2] == header[:2]:
+                raise SystemExit(f"Quality Metrics: invalid record in {path} at line {rows.line_num}")
+            writer.writerow(row)
+            kept += 1
+    if not kept:
+        raise SystemExit(f"Quality Metrics: no data rows in {path}")
+    if duplicates:
+        cleaned.replace(path)
+        print(f"Quality Metrics: removed {duplicates} duplicate header(s), kept {kept} data rows")
+""".strip()
+
+
 def quality_metrics_command(
     block: PluginBlock,
     af3_dir: str,
@@ -157,14 +195,14 @@ def quality_metrics_command(
     command = (
         f"{python_exec(block)} {shlex.quote(script_path(block, 'process_folder.py'))}"
         f" {shlex.quote(af3_dir)}"
-        f" --output {metrics_csv}"
+        f" --output {shlex.quote(metrics_csv)}"
         f" --threshold {int(threshold)}"
         f" --workers {int(workers)}"
         f" --seed-workers {int(seed_workers)}"
         f" --pdockq-script {shlex.quote(os.path.join(src, 'pdockq.py'))}"
         f" --pdockq2-script {shlex.quote(os.path.join(src, 'pdockq2_pae.py'))}"
         f" --ipsae-script {shlex.quote(os.path.join(src, 'ipsae.py'))}"
-        f" --staging-dir {staging_dir}"
+        f" --staging-dir {shlex.quote(staging_dir)}"
     )
 
     if fast:
@@ -173,7 +211,8 @@ def quality_metrics_command(
     if verbose:
         command += " --verbose"
 
-    return command
+    check = f"{python_exec(block)} -c {shlex.quote(_CHECK_QUALITY_METRICS)} {shlex.quote(metrics_csv)}"
+    return f"{command} || exit $?\n{check}"
 
 
 def quality_tier_command(

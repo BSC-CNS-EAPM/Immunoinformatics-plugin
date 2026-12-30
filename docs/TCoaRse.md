@@ -349,6 +349,11 @@ of every complex.
 - **Variables** — *pLDDT threshold* (70), *Seed workers* (4), *Fast mode*,
   *Verbose*
 - **Outputs** — *Metrics CSV* → `<name>_metrics.csv`
+- Parallel workers can write the CSV header more than once. Both the standalone
+  block and the pipeline remove exact repeats of the full header and log how
+  many were removed. Clean files stay byte-for-byte unchanged. An invalid
+  header, inconsistent field count or missing data stops the step and leaves
+  the original CSV in place.
 - *Fast mode* skips the expensive recomputation and reuses metrics already
   present in the AF3 folders.
 - Nothing is uploaded: it reads the AF3 folder in place.
